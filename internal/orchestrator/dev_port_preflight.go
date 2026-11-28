@@ -108,6 +108,13 @@ func foreignOwnerDesc(port int, rigRoot string) (string, bool) {
 	if len(foreign) > 0 {
 		return strings.Join(foreign, "; "), true
 	}
+	// Re-probe the port before reporting an unidentified listener: a short-lived
+	// rig server (e.g. smoke or Playwright webServer) may have exited between the
+	// initial bind probe and lsof.
+	if probe, err := net.Listen("tcp", ":"+strconv.Itoa(port)); err == nil {
+		_ = probe.Close()
+		return "", false
+	}
 	return "unidentified listener (not owned by rig)", true
 }
 
