@@ -50,3 +50,25 @@ func TestValidateTesterCommand_AllowsConfiguredPipInstallInTestReview(t *testing
 		t.Fatal("expected ad-hoc pip install to remain blocked in QA step for non-install phases")
 	}
 }
+
+func TestValidateNodeImplementationCommand_AllowsNodeCheckForJSPhase(t *testing.T) {
+	v := orchestrator.WorkflowValidation{
+		LayoutRoot:         "app",
+		TestRunner:         "go",
+		ActivePhaseIDField: "ui",
+		DeliveryPhases: []orchestrator.DeliveryPhase{
+			{ID: "backend", RequiredFiles: []string{"app/go.mod", "app/main.go"}, QAVerifyCommand: "cd app && go test ./..."},
+			{ID: "ui", RequiredFiles: []string{"app/web/index.html", "app/web/app.js"}, QAVerifyCommand: "cd app && go test ./... && node --check web/app.js"},
+		},
+	}
+	if err := validateNodeImplementationCommand("cd myrig/mayor/rig && node --check app/web/app.js", v); err != nil {
+		t.Fatalf("expected node --check to be allowed in JS-delivering phase, got: %v", err)
+	}
+	if err := validateNodeImplementationCommand("cd myrig/mayor/rig && npm install express", v); err == nil {
+		t.Fatal("expected npm install to remain blocked when rig has no Node dependency")
+	}
+	v.ActivePhaseIDField = "backend"
+	if err := validateNodeImplementationCommand("cd myrig/mayor/rig && node --check app/web/app.js", v); err == nil {
+		t.Fatal("expected node --check to remain blocked in pure-Go phase with no JS files")
+	}
+}

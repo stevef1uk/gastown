@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -193,7 +194,7 @@ func validateImplementWriteScope(townRoot, rig, activeBead, written string, v Wo
 		if ImplementationModuleCompileOK(rigDir, v.ForActivePhase()) != nil {
 			return nil
 		}
-		// Allow edits when runtime smoke fails but go test passes (e.g. port mismatch, missing route).
+		// Allow edits when phase verify fails (e.g. failing tests, JS syntax, or runtime smoke).
 		if smokeErr := ImplementationPhaseVerifyOK(townRoot, rig, v); smokeErr != nil {
 			if ImplementationVerifyNeedsRuntimeRework(smokeErr) {
 				return nil
@@ -204,6 +205,21 @@ func validateImplementWriteScope(townRoot, rig, activeBead, written string, v Wo
 			if PathMatchesImplementWrite(written, stub, v.RequiredFiles, v) {
 				allowStubFix = true
 				break
+			}
+		}
+		// Allow fixing an active-phase JavaScript file that fails `node --check` syntax validation.
+		if !allowStubFix && strings.HasSuffix(strings.ToLower(written), ".js") {
+			activeFiles := v.ForActivePhase().RequiredFiles
+			for _, req := range activeFiles {
+				if PathMatchesImplementWrite(written, req, activeFiles, v) {
+					absPath := ResolveRequiredFileOnDisk(rigDir, req, v.LayoutRoot)
+					if _, err := os.Stat(absPath); err == nil {
+						if err := exec.Command("node", "--check", absPath).Run(); err != nil {
+							allowStubFix = true
+							break
+						}
+					}
+				}
 			}
 		}
 		// Also allow self-healing if written matches a past (completed) phase required file that is missing or 0 bytes on disk.

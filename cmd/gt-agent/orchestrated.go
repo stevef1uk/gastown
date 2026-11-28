@@ -5080,7 +5080,7 @@ func validateNodeImplementationCommand(cmd string, v orchestrator.WorkflowValida
 	if orchestrator.WorkflowUsesDocker(v) && strings.Contains(lower, "playwright install") {
 		return fmt.Errorf("do not install Playwright browsers or system dependencies on the host for a Docker workflow — the Playwright image supplies them; run the configured Docker Compose verify command instead")
 	}
-	if orchestrator.WorkflowUsesNodeJS(v) || commandIsDeclaredNodeVerify(cmd, v) {
+	if orchestrator.WorkflowUsesNodeJS(v) || commandIsDeclaredNodeVerify(cmd, v) || isAllowedNodeSyntaxCheck(lower, v) {
 		return nil
 	}
 	for _, tok := range []string{"npm ", "node ", "yarn ", "pnpm ", "npx "} {
@@ -5089,6 +5089,46 @@ func validateNodeImplementationCommand(cmd string, v orchestrator.WorkflowValida
 		}
 	}
 	return nil
+}
+
+// isAllowedNodeSyntaxCheck permits a standalone `node --check` / `node -c` syntax
+// verification when the active phase ships JavaScript files (or declares `node --check`
+// in its verify command) and does NOT declare a separate `node <test-script>` test
+// command that a partial `node --check` would bypass.
+func isAllowedNodeSyntaxCheck(lowerCmd string, v orchestrator.WorkflowValidation) bool {
+	if !strings.Contains(lowerCmd, "node --check") && !strings.Contains(lowerCmd, "node -c") {
+		return false
+	}
+	// Reject commands that combine `node --check` with any other `node` invocation
+	// or package manager command.
+	for _, seg := range strings.Split(lowerCmd, "&&") {
+		seg = strings.TrimSpace(seg)
+		if strings.Contains(seg, "npm ") || strings.Contains(seg, "yarn ") || strings.Contains(seg, "pnpm ") || strings.Contains(seg, "npx ") {
+			return false
+		}
+		if strings.Contains(seg, "node ") && !strings.Contains(seg, "node --check") && !strings.Contains(seg, "node -c") {
+			return false
+		}
+	}
+	// If the active phase declares a non-syntax `node <script>` verify command,
+	// require the full declared verify command instead of a partial `node --check`.
+	qaLower := strings.ToLower(v.ActivePhaseQAVerifyCommand())
+	for _, seg := range strings.Split(qaLower, "&&") {
+		seg = strings.TrimSpace(seg)
+		if strings.Contains(seg, "node ") && !strings.Contains(seg, "node --check") && !strings.Contains(seg, "node -c") {
+			return false
+		}
+	}
+	if strings.Contains(qaLower, "node --check") || strings.Contains(qaLower, "node -c") {
+		return true
+	}
+	for _, f := range v.ForActivePhase().RequiredFiles {
+		lf := strings.ToLower(strings.TrimSpace(f))
+		if strings.HasSuffix(lf, ".js") || strings.HasSuffix(lf, ".mjs") || strings.HasSuffix(lf, ".cjs") {
+			return true
+		}
+	}
+	return false
 }
 
 func commandIsDeclaredNodeVerify(cmd string, v orchestrator.WorkflowValidation) bool {
