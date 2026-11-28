@@ -174,9 +174,9 @@ func ImplementationBeadRequiresVerify(beadPath string) bool {
 	return false
 }
 
-// IsPlaceholderFile reports whether the path is a placeholder file that is
-// intentionally small (e.g., .gitkeep files to keep directories in git).
+// IsPlaceholderFile reports whether the path is a placeholder/marker file that is
+// intentionally small or 0-byte (e.g., .gitkeep, __init__.py package markers).
 func IsPlaceholderFile(path string) bool {
 	base := strings.ToLower(filepath.Base(strings.TrimSpace(path)))
-	return base == ".gitkeep" || base == ".gitignore" || base == ".keep"
+	return base == ".gitkeep" || base == ".gitignore" || base == ".keep" || base == "__init__.py"
 }
