@@ -3663,6 +3663,9 @@ func validateTestPlanArtifacts(townRoot, rig string, hadCmdFailure, testPlanWrit
 	if err != nil {
 		return fmt.Errorf("read TEST_PLAN.md: %w", err)
 	}
+	if err := orchestrator.ValidateTestPlanSingleTestFilePerBlock(string(data)); err != nil {
+		return err
+	}
 	blocks := orchestrator.ParseTestPlanBlocks(string(data))
 	if len(blocks) == 0 {
 		return fmt.Errorf("TEST_PLAN.md must contain at least one `### <req-id>` block (Requirement, Level, Test file, Bead ID, Scenarios, Assertions)")
@@ -3769,6 +3772,9 @@ func validateTestPlanReviewArtifacts(townRoot, rig string, v orchestrator.Workfl
 	data, err := os.ReadFile(orchestrator.TestPlanPath(rigDir))
 	if err != nil {
 		return fmt.Errorf("read TEST_PLAN.md: %w", err)
+	}
+	if err := orchestrator.ValidateTestPlanSingleTestFilePerBlock(string(data)); err != nil {
+		return fmt.Errorf("%w — report failure so the tester rewrites it", err)
 	}
 	blocks := orchestrator.ParseTestPlanBlocks(string(data))
 	if len(blocks) == 0 {

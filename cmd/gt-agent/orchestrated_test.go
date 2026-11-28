@@ -1996,3 +1996,42 @@ func TestExecuteTestPlanNativeEditOp_unifiedDiffFence(t *testing.T) {
 		t.Fatalf("updated TEST_PLAN.md did not apply diff: %s", string(updated))
 	}
 }
+
+func TestValidateTestPlanArtifactsRejectsRepeatedTestFileRows(t *testing.T) {
+	townRoot := t.TempDir()
+	rig := "demo"
+	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
+	if err := os.MkdirAll(rigDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll rig dir: %v", err)
+	}
+	plan := `### week1-e2e
+Requirement: search
+Level: ui
+Test file: tests/search.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+
+Test file: tests/deals.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+`
+	if err := os.WriteFile(orchestrator.TestPlanPath(rigDir), []byte(plan), 0o644); err != nil {
+		t.Fatalf("write TEST_PLAN.md: %v", err)
+	}
+	v := orchestrator.WorkflowValidation{
+		MinTestPlanBytes: 1,
+		DeliveryPhases: []orchestrator.DeliveryPhase{{
+			ID:            "week1-e2e",
+			RequiredFiles: []string{"tests/search.spec.ts", "tests/deals.spec.ts"},
+		}},
+	}
+	errs := map[string]error{
+		"test_plan":        validateTestPlanArtifacts(townRoot, rig, false, true, v),
+		"test_plan_review": validateTestPlanReviewArtifacts(townRoot, rig, v),
+	}
+	for name, err := range errs {
+		if err == nil || !strings.Contains(err.Error(), "multiple `Test file:` rows") {
+			t.Fatalf("%s validator error = %v, want repeated Test file rejection", name, err)
+		}
+	}
+}

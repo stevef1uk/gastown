@@ -314,6 +314,57 @@ func ParseTestPlanBlocks(testPlan string) []TestPlanBlock {
 	return blocks
 }
 
+// TestPlanRepeatedTestFileHeadings returns ### headings that contain more than
+// one "Test file:" row. ParseTestPlanBlocks keeps only the last row when a
+// heading is reused this way, so guards must reject the ambiguous shape.
+func TestPlanRepeatedTestFileHeadings(testPlan string) []string {
+	var repeated []string
+	var heading string
+	count := 0
+	sc := bufio.NewScanner(strings.NewReader(testPlan))
+	for sc.Scan() {
+		line := sc.Text()
+		if m := testPlanBlockRE.FindStringSubmatch(line); m != nil {
+			if count > 1 && heading != "" {
+				repeated = append(repeated, heading)
+			}
+			heading = strings.TrimSpace(m[1])
+			count = 0
+			continue
+		}
+		if heading == "" {
+			continue
+		}
+		idx := strings.Index(line, ":")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:idx]))
+		if key == "test file" {
+			count++
+		}
+	}
+	if count > 1 && heading != "" {
+		repeated = append(repeated, heading)
+	}
+	return repeated
+}
+
+// ValidateTestPlanSingleTestFilePerBlock rejects TEST_PLAN.md sections that put
+// multiple "Test file:" rows under one ### heading. Each row needs its own
+// heading so repair routing and file-ownership guards see every test file.
+func ValidateTestPlanSingleTestFilePerBlock(testPlan string) error {
+	headings := TestPlanRepeatedTestFileHeadings(testPlan)
+	if len(headings) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"TEST_PLAN.md sections %v have multiple `Test file:` rows under one `###` heading — "+
+			"the parser only sees the last row; split each test into its own `### <phase-id>` block "+
+			"with Requirement, Level, Test file, Bead ID, Phase, Scenarios, and Assertions",
+		headings)
+}
+
 // cleanPlannedTestFilePath normalizes a "Test file:" value from TEST_PLAN.md,
 // stripping parenthetical notes and rejecting placeholder tokens ("none", "N/A", "plan_gap", etc.).
 func cleanPlannedTestFilePath(raw string) string {
@@ -744,6 +795,9 @@ func validateTestPlan(townRoot, rig string) error {
 		return fmt.Errorf("TEST_PLAN.md has invalid section IDs (not in SPEC/architecture/delivery phases): %v", hallucinated)
 	}
 
+	if err := ValidateTestPlanSingleTestFilePerBlock(testPlan); err != nil {
+		return err
+	}
 	blocks := ParseTestPlanBlocks(testPlan)
 	if err := ValidateTestPlanPaths(v, blocks); err != nil {
 		return err

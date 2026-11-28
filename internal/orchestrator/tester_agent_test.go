@@ -60,6 +60,105 @@ Bead ID: pw-001
 	}
 }
 
+func TestValidateTestPlanSingleTestFilePerBlock(t *testing.T) {
+	tests := []struct {
+		name       string
+		plan       string
+		wantRepeat string
+	}{
+		{
+			name: "multiple test files under one heading",
+			plan: `### week1-e2e
+Requirement: search
+Level: ui
+Test file: tests/search.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+
+Test file: tests/deals.spec.ts
+Bead ID: crm-2
+Phase: week1-e2e
+`,
+			wantRepeat: "week1-e2e",
+		},
+		{
+			name: "repeated heading id with one test file each",
+			plan: `### week1-e2e
+Requirement: search
+Level: ui
+Test file: tests/search.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+
+### week1-e2e
+Requirement: deals
+Level: ui
+Test file: tests/deals.spec.ts
+Bead ID: crm-2
+Phase: week1-e2e
+`,
+		},
+		{
+			name: "comma separated test files on one line",
+			plan: `### week1-e2e
+Requirement: search and deals
+Level: ui
+Test file: tests/search.spec.ts, tests/deals.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			headings := TestPlanRepeatedTestFileHeadings(tc.plan)
+			got := strings.Join(headings, ",")
+			if got != tc.wantRepeat {
+				t.Fatalf("repeated headings = %q, want %q", got, tc.wantRepeat)
+			}
+			err := ValidateTestPlanSingleTestFilePerBlock(tc.plan)
+			if tc.wantRepeat == "" && err != nil {
+				t.Fatalf("ValidateTestPlanSingleTestFilePerBlock() error = %v, want nil", err)
+			}
+			if tc.wantRepeat != "" && err == nil {
+				t.Fatal("ValidateTestPlanSingleTestFilePerBlock() error = nil, want rejection")
+			}
+		})
+	}
+}
+
+func TestValidateTestPlanRejectsRepeatedTestFileRows(t *testing.T) {
+	townRoot := t.TempDir()
+	rig := "demo"
+	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
+	profileDir := filepath.Join(rigDir, ".gastown")
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll profile dir: %v", err)
+	}
+	profile := `{"version":1,"validation":{"delivery_phases":[{"id":"week1-e2e","required_files":["tests/search.spec.ts","tests/deals.spec.ts"]}]}}`
+	if err := os.WriteFile(filepath.Join(profileDir, "workflow-profile.json"), []byte(profile), 0o644); err != nil {
+		t.Fatalf("write workflow profile: %v", err)
+	}
+	plan := `### week1-e2e
+Requirement: search
+Level: ui
+Test file: tests/search.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+
+Test file: tests/deals.spec.ts
+Bead ID: closed
+Phase: week1-e2e
+`
+	if err := os.WriteFile(TestPlanPath(rigDir), []byte(plan), 0o644); err != nil {
+		t.Fatalf("write TEST_PLAN.md: %v", err)
+	}
+	err := validateTestPlan(townRoot, rig)
+	if err == nil || !strings.Contains(err.Error(), "multiple `Test file:` rows") {
+		t.Fatalf("validateTestPlan() error = %v, want repeated Test file rejection", err)
+	}
+}
+
 func TestPlannedTestFilesForPhases(t *testing.T) {
 	plan := `### req-1
 Requirement: Go module initialization
