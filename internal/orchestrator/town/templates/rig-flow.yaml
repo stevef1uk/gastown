@@ -57,6 +57,7 @@ states:
       2. Audit SPEC.md for genuine, blocking internal contradictions only: conflicting ports, dev/test/start commands, API endpoints, schema definitions, file paths, or phase scope boundaries. Do NOT flag minor style nitpicks or standard language/toolchain conventions.
       3. Report success with structured findings only for genuine contradictions. If SPEC.md is functionally consistent, report success with zero defects found.
     hooks:
+      prompt_context: [spec_bundle_manifest]
       max_cmd_turns: 15
       cmd_guard: spec_analysis
       cmd_rewrites: [rig_placeholders, unwrap_bash_lc, spec_md_after_cd, spec_md_case]
@@ -81,6 +82,7 @@ states:
       4. If findings are invalid or missed an obvious blocking contradiction, report failure to return to Analyst.
       5. When SPEC.md has no blocking contradictions (initially, after dismissing nitpicks, or after human updates upon resume), run gt rig spec-index (if needed) and report success.
     hooks:
+      prompt_context: [spec_bundle_manifest]
       review_failure_limit: 3
       review_recovery_state: review_recovery
       max_cmd_turns: 15
@@ -107,7 +109,7 @@ states:
       2. Create `{{town_root}}/{{rig}}/mayor/rig/architecture.md` only if absent; otherwise read the full document and amend only the reported defects (≥{{min_architecture_bytes}} bytes). Preserve unrelated design and completed-phase contracts.
       3. CRITICAL: You MUST prefix ALL file paths with `{{layout_root}}/` when layout_root ≠ "." (e.g. `{{layout_root}}/cmd/server/main.go`; bare `cmd/server/main.go` when layout_root is ".").
     hooks:
-      prompt_context: [design_draft_context, spec_runtime_commands]
+      prompt_context: [spec_bundle_manifest, design_draft_context, spec_runtime_commands]
       pre_run: [prune_rig_root_junk]
       max_cmd_turns: 15
       cmd_guard: design
@@ -136,7 +138,7 @@ states:
       5. Confirm every SPEC runtime launch command appears verbatim in architecture.md, including `cd ... &&` and all arguments.
       6. Report success only when the design doc is clean and consistent; failure if it is missing or inconsistent.
     hooks:
-      prompt_context: [spec_runtime_commands]
+      prompt_context: [spec_bundle_manifest, spec_runtime_commands]
       review_failure_limit: 3
       review_recovery_state: review_recovery
       max_cmd_turns: 10
@@ -173,7 +175,7 @@ states:
       dependency_review: true
       review_failure_limit: 3
       review_recovery_state: review_recovery
-      prompt_context: [planning_bead_bootstrap]
+      prompt_context: [spec_bundle_manifest, planning_bead_bootstrap]
       pre_run: [sync_planning_artifacts]
       state_timeout_seconds: 1800
       on_timeout: [sync_planning_on_timeout]
@@ -275,6 +277,7 @@ states:
       2. Write `{{rig}}/mayor/rig/TEST_PLAN.md` (≥{{min_test_plan_bytes}} bytes) mapping every active-phase requirement to unit/integration/UI tests with bead IDs.
       3. Report success only when the plan covers every requirement at the right level;       failure sends the planner back.
     hooks:
+      prompt_context: [spec_bundle_manifest]
       native_edit_tools: true
       max_cmd_turns: 14
       cmd_guard: test_plan
@@ -576,7 +579,7 @@ states:
       verification_error_limit: 3
       review_failure_limit: 3
       review_recovery_state: review_recovery
-      prompt_context: [missing_implement_files]
+      prompt_context: [spec_bundle_manifest, missing_implement_files]
       state_timeout_seconds: 1800
       cmd_timeout_seconds: 900
       append_go_compile_context: true

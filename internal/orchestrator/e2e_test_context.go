@@ -16,17 +16,10 @@ func FormatE2ETestBeadChecklist(rigDir, beadPath string, v WorkflowValidation) s
 		return ""
 	}
 
-	specData, err := os.ReadFile(filepath.Join(rigDir, "SPEC.md"))
-	if err != nil {
-		specData = nil
-	}
+	specDoc := ReadRigSpecText(rigDir)
 	archData, err := os.ReadFile(filepath.Join(rigDir, "architecture.md"))
 	if err != nil {
 		archData = nil
-	}
-	specDoc := ""
-	if specData != nil {
-		specDoc = string(specData)
 	}
 	archDoc := ""
 	if archData != nil {

@@ -115,11 +115,11 @@ func RigUsesDockerComposeRuntime(townRoot, rig string, v WorkflowValidation) boo
 	if strings.TrimSpace(townRoot) != "" && strings.TrimSpace(rig) != "" {
 		rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 		for _, name := range []string{"SPEC.md", "architecture.md", "plan.md"} {
-			data, err := os.ReadFile(filepath.Join(rigDir, name))
-			if err != nil {
+			body := readRigDoc(rigDir, name)
+			if body == "" {
 				continue
 			}
-			for _, line := range strings.Split(strings.ToLower(string(data)), "\n") {
+			for _, line := range strings.Split(strings.ToLower(body), "\n") {
 				if isComposeRuntimeCommand(line) && !isComposeTestCommand(line) {
 					return true
 				}

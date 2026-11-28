@@ -46,11 +46,11 @@ func workflowRequiredFilesSuggestHTTP(v WorkflowValidation) bool {
 func architectureSuggestsNonStdlibHTTP(townRoot, rig string) bool {
 	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 	for _, name := range []string{"architecture.md", "SPEC.md"} {
-		data, err := os.ReadFile(filepath.Join(rigDir, name))
-		if err != nil {
+		body := readRigDoc(rigDir, name)
+		if body == "" {
 			continue
 		}
-		if nonStdlibHTTPStackRE.Match(data) {
+		if nonStdlibHTTPStackRE.MatchString(body) {
 			return true
 		}
 	}

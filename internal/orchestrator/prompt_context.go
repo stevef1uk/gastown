@@ -51,6 +51,8 @@ func PromptContextBlock(key, townRoot, rig string, v WorkflowValidation) string 
 		return FormatDesignDraftContextBlock(townRoot, rig)
 	case "spec_runtime_commands":
 		return FormatSpecRuntimeCommandsBlock(townRoot, rig)
+	case "spec_bundle_manifest":
+		return FormatSpecBundleManifest(filepath.Join(townRoot, rig, "mayor", "rig"))
 	case "phase_test_guards":
 		return FormatPhaseTestGuards(townRoot, rig, v)
 	case "test_plan_rework":
@@ -70,12 +72,11 @@ func FormatSpecRuntimeCommandsBlock(townRoot, rig string) string {
 	if rig == "" {
 		return ""
 	}
-	specPath := filepath.Join(townRoot, rig, "mayor", "rig", "SPEC.md")
-	data, err := os.ReadFile(specPath)
-	if err != nil {
+	specText := ReadRigSpecText(filepath.Join(townRoot, rig, "mayor", "rig"))
+	if specText == "" {
 		return ""
 	}
-	commands := specRuntimeLaunchCommands(string(data))
+	commands := specRuntimeLaunchCommands(specText)
 	if len(commands) == 0 {
 		return ""
 	}

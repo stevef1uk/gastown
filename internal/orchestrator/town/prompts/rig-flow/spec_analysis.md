@@ -18,6 +18,7 @@ Read `SPEC.md` completely:
 ```
 CMD: cat {{town_root}}/{{rig}}/mayor/rig/SPEC.md
 ```
+If `SPEC.md` links to additional specification documents (e.g. `docs/specs/*.md`, `docs/TECH_STACK.md`), inspect those linked documents as well (`cat`, `head`, `grep`, `ls docs/specs`) and check for **cross-document contradictions** (e.g. conflicting API routes, ports, schemas, or duplicate requirement IDs across area files) or broken local links.
 
 Check `SPEC.md` for internal contradictions:
 1. **Port & Host Consistency:**

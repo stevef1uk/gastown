@@ -41,11 +41,11 @@ func LoadAPISmokeSpecFromRig(townRoot, rig string, v WorkflowValidation) (APISmo
 	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 	var merged string
 	for _, name := range []string{"SPEC.md", "architecture.md", "plan.md"} {
-		data, err := os.ReadFile(filepath.Join(rigDir, name))
-		if err != nil {
+		body := readRigDoc(rigDir, name)
+		if body == "" {
 			continue
 		}
-		merged += "\n" + string(data)
+		merged += "\n" + body
 	}
 	if strings.TrimSpace(merged) == "" {
 		return APISmokeSpec{Port: devServerPortFromText("", v)}, nil

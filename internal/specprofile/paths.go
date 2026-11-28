@@ -2,6 +2,8 @@ package specprofile
 
 import (
 	"path/filepath"
+
+	"github.com/steveyegge/gastown/internal/orchestrator"
 )
 
 // GastownMetaDir is the hidden directory under mayor/rig for machine-local metadata.
@@ -15,9 +17,13 @@ func ProfilePath(townRoot, rig string) string {
 	return filepath.Join(townRoot, rig, "mayor", "rig", GastownMetaDir, WorkflowProfileFilename)
 }
 
-// SpecPath returns the canonical SPEC.md path for a rig worktree.
+// SpecPath returns the canonical SPEC.md path for a rig worktree (falling back to docs/spec.md if present).
 func SpecPath(townRoot, rig string) string {
-	return filepath.Join(townRoot, rig, "mayor", "rig", "SPEC.md")
+	dir := rigRoot(townRoot, rig)
+	if rel := orchestrator.FindRigSpecRootPath(dir); rel != "" {
+		return filepath.Join(dir, filepath.FromSlash(rel))
+	}
+	return filepath.Join(dir, "SPEC.md")
 }
 
 // RequirementsPath returns the canonical REQUIREMENTS.md path for a rig worktree.

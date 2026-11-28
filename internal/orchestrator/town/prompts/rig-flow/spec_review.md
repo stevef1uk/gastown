@@ -19,7 +19,7 @@ You do **NOT** edit `SPEC.md` directly. `SPEC.md` is the authoritative project c
    - Report `failure` with clear feedback to send back to `spec_analysis`.
 
 ## Allowed Commands
-- Read SPEC: `cat {{town_root}}/{{rig}}/mayor/rig/SPEC.md`, `head`, `tail`, `grep`
+- Read SPEC and linked spec docs: `cat {{town_root}}/{{rig}}/mayor/rig/SPEC.md`, `cat {{town_root}}/{{rig}}/mayor/rig/docs/specs/<file>.md`, `ls`, `head`, `tail`, `grep`
 - Check size: `wc -c {{town_root}}/{{rig}}/mayor/rig/SPEC.md`
 - Re-index profile: `cd {{town_root}}/{{rig}}/mayor/rig && gt rig spec-index --force {{rig}}`
 - Check audit log: `cat {{town_root}}/{{rig}}/mayor/rig/SPEC_AUDIT.md`

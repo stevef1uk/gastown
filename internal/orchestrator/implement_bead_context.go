@@ -515,15 +515,14 @@ func FormatFrontendBeadChecklist(rigDir, beadPath string, v WorkflowValidation) 
 	if !IsFrontendImplementPath(beadPath) {
 		return ""
 	}
-	specData, err := os.ReadFile(filepath.Join(rigDir, "SPEC.md"))
-	if err != nil {
+	specDoc := ReadRigSpecText(rigDir)
+	if specDoc == "" {
 		return ""
 	}
 	archData, err := os.ReadFile(filepath.Join(rigDir, "architecture.md"))
 	if err != nil {
 		archData = nil
 	}
-	specDoc := string(specData)
 	archDoc := ""
 	if archData != nil {
 		archDoc = string(archData)

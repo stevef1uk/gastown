@@ -126,15 +126,18 @@ func dedupePhasesByVerify(phases []orchestrator.DeliveryPhase) []orchestrator.De
 }
 
 func DeterministicIndexRig(ctx context.Context, townRoot, rig string) (*ProfileFile, error) {
-	specPath := SpecPath(townRoot, rig)
-	data, err := os.ReadFile(specPath)
+	mayorRig := filepath.Join(townRoot, rig, "mayor", "rig")
+	bundle, err := orchestrator.LoadSpecBundle(mayorRig)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", specPath, err)
+		return nil, err
 	}
-	spec := string(data)
+	spec := bundle.CombinedText()
+	specFiles := bundle.RelPaths()
+	if bundle.IsMultiDoc() {
+		log.Printf("[deterministic-index] rig=%s loaded multi-doc spec bundle: %d files (%d bytes)", rig, len(specFiles), bundle.TotalBytes())
+	}
 
 	// Parse SPEC layout tree for required_files
-	mayorRig := filepath.Join(townRoot, rig, "mayor", "rig")
 	paths, hasTree, _ := orchestrator.ProbeExtractSpecLayoutPaths(mayorRig)
 	log.Printf("[deterministic-index] rig=%s hasTree=%v paths=%d: %v", rig, hasTree, len(paths), paths)
 	if !hasTree || len(paths) == 0 {
@@ -196,6 +199,7 @@ func DeterministicIndexRig(ctx context.Context, townRoot, rig string) (*ProfileF
 		DeliveryPhases:     phases,
 		ActivePhaseIDField: phases[0].ID,
 		DevServerPort:      inferDevServerPort(spec, paths),
+		SpecFiles:          specFiles,
 	}
 
 	// Clamp/validate

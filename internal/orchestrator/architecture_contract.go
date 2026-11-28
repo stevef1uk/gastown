@@ -66,6 +66,9 @@ func FormatArchitectureContractForBead(townRoot, rig, beadPath string, v Workflo
 }
 
 func readRigDoc(rigDir, name string) string {
+	if name == "SPEC.md" {
+		return ReadRigSpecText(rigDir)
+	}
 	data, err := os.ReadFile(filepath.Join(rigDir, name))
 	if err != nil {
 		return ""

@@ -14,7 +14,10 @@ type Chunk struct {
 	Source  string
 }
 
-var headingPat = regexp.MustCompile(`(?m)^(#{2,4})\s+(.+)$`)
+var (
+	headingPat = regexp.MustCompile(`(?m)^(#{2,4})\s+(.+)$`)
+	specDocPat = regexp.MustCompile(`^<!--\s*spec-doc:\s*(.+?)\s*-->$`)
+)
 
 func ChunkDocument(text, sourceLabel string) []Chunk {
 	text = strings.TrimSpace(text)
@@ -26,6 +29,7 @@ func ChunkDocument(text, sourceLabel string) []Chunk {
 	var chunks []Chunk
 	var curHeading string
 	var curContent []string
+	curSource := sourceLabel
 
 	flush := func() {
 		if len(curContent) > 0 || curHeading != "" {
@@ -34,7 +38,7 @@ func ChunkDocument(text, sourceLabel string) []Chunk {
 				chunks = append(chunks, Chunk{
 					Heading: curHeading,
 					Content: body,
-					Source:  sourceLabel,
+					Source:  curSource,
 				})
 			}
 		}
@@ -42,6 +46,12 @@ func ChunkDocument(text, sourceLabel string) []Chunk {
 	}
 
 	for _, line := range lines {
+		if dm := specDocPat.FindStringSubmatch(strings.TrimSpace(line)); dm != nil {
+			flush()
+			curSource = strings.TrimSpace(dm[1])
+			curHeading = curSource
+			continue
+		}
 		m := headingPat.FindStringSubmatch(line)
 		if m != nil {
 			flush()

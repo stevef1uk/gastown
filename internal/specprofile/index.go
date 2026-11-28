@@ -40,18 +40,23 @@ func IndexRig(ctx context.Context, townRoot, rig string, force bool) (*ProfileFi
 
 // indexRigLLM is the original LLM-based extraction + JUDGE pipeline.
 func indexRigLLM(ctx context.Context, townRoot, rig string, force bool) (*ProfileFile, error) {
-	specPath := SpecPath(townRoot, rig)
-	data, err := os.ReadFile(specPath)
+	bundle, err := orchestrator.LoadSpecBundle(rigRoot(townRoot, rig))
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", specPath, err)
+		return nil, err
+	}
+	specText := bundle.CombinedText()
+	specFiles := bundle.RelPaths()
+	if bundle.IsMultiDoc() {
+		log.Printf("[index] rig=%s loaded multi-doc spec bundle: %d files (%d bytes)", rig, len(specFiles), bundle.TotalBytes())
 	}
 
 	endpoint, model := ResolveLLMForSpecIndex(townRoot)
 	validatorEndpoint, validatorModel := ResolveValidatorLLMForSpecIndex(townRoot)
-	v, confidence, err := indexSpecContent(ctx, endpoint, model, string(data))
+	v, confidence, err := indexSpecContent(ctx, endpoint, model, specText)
 	if err != nil {
 		return nil, err
 	}
+	v.SpecFiles = specFiles
 
 	// Step 1: Write the profile through ClampProfileValidation first, so the
 	// phase structure is stabilized (Docker files moved to final phase, splitting
@@ -78,11 +83,10 @@ func indexRigLLM(ctx context.Context, townRoot, rig string, force bool) (*Profil
 	_ = json.Unmarshal(raw, &f)
 
 	// Step 3: Read REQUIREMENTS.md for holistic behavioral verification.
-	// SPEC.md was already read at the top as `data` — reuse it.
+	// specText was already loaded from SpecBundle above — reuse it.
 	reqPath := RequirementsPath(townRoot, rig)
 	reqRaw, _ := os.ReadFile(reqPath)
 	reqText := string(reqRaw)
-	specText := string(data)
 	if specText != "" || reqText != "" {
 		log.Printf("[index] judge: loaded %d chars spec + %d chars req", len(specText), len(reqText))
 	}

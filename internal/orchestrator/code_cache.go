@@ -60,15 +60,19 @@ func (c *CodeCache) cachePath() string {
 
 func designFingerprint(rigDir string) string {
 	h := md5.New()
-	for _, name := range []string{"architecture.md", "SPEC.md"} {
-		data, err := os.ReadFile(filepath.Join(rigDir, name))
-		if err != nil {
-			continue
-		}
-		_, _ = h.Write([]byte(name))
+	if data, err := os.ReadFile(filepath.Join(rigDir, "architecture.md")); err == nil {
+		_, _ = h.Write([]byte("architecture.md"))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write(data)
 		_, _ = h.Write([]byte{0})
+	}
+	if bundle, err := LoadSpecBundle(rigDir); err == nil {
+		for _, doc := range bundle.AllDocs() {
+			_, _ = h.Write([]byte(doc.RelPath))
+			_, _ = h.Write([]byte{0})
+			_, _ = h.Write([]byte(doc.Content))
+			_, _ = h.Write([]byte{0})
+		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }

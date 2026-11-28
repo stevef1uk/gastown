@@ -727,13 +727,12 @@ func validateTestPlan(townRoot, rig string) error {
 		deliveryPhaseIDs[i] = p.ID
 	}
 
-	// Read SPEC.md and architecture.md for hallucination check
-	specPath := filepath.Join(rigDir, "SPEC.md")
+	// Read SPEC bundle and architecture.md for hallucination check
+	specDoc := ReadRigSpecText(rigDir)
 	archPath := filepath.Join(rigDir, "architecture.md")
-	specDoc, _ := os.ReadFile(specPath)
 	archDoc, _ := os.ReadFile(archPath)
 
-	hallucinated := HallucinatedTestPlanRequirements(testPlan, string(specDoc), string(archDoc), deliveryPhaseIDs...)
+	hallucinated := HallucinatedTestPlanRequirements(testPlan, specDoc, string(archDoc), deliveryPhaseIDs...)
 	if len(hallucinated) > 0 {
 		return fmt.Errorf("TEST_PLAN.md has invalid section IDs (not in SPEC/architecture/delivery phases): %v", hallucinated)
 	}

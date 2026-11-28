@@ -110,7 +110,7 @@ func pythonRequiredDeps(rigDir string, v WorkflowValidation, pinned, existing ma
 		scanPythonDependencyText(cmd, add)
 	}
 	for _, rel := range []string{"SPEC.md", "architecture.md"} {
-		scanPythonDependencyText(readFileIfExists(filepath.Join(rigDir, rel)), add)
+		scanPythonDependencyText(readRigDoc(rigDir, rel), add)
 	}
 	for _, f := range v.UnionRequiredFiles() {
 		rel := filepath.ToSlash(strings.TrimSpace(f))

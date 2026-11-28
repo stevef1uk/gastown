@@ -181,6 +181,9 @@ func ValidateImplementReadPath(townRoot, rig, activeBead, relPath string, v Work
 	if isClosedImplementBeadPath(townRoot, rig, relPath, v) {
 		return nil
 	}
+	if IsRigSpecPath(mayorRigDir, relPath) {
+		return nil
+	}
 	return fmt.Errorf("read only files under %s from required_files or dependency packages (active bead %s)",
 		strings.Trim(v.LayoutRoot, "/"), allowedID)
 }

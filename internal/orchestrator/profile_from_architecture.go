@@ -89,13 +89,11 @@ func EnrichWorkflowValidationFromArchitecture(v WorkflowValidation, mayorRigDir 
 // source for implementation files once it exists, since the architect expands all
 // SPEC abbreviations into concrete file paths.
 func extractSpecLayoutPaths(mayorRigDir string) ([]string, bool, map[string]bool) {
-	specPath := filepath.Join(mayorRigDir, "SPEC.md")
-	data, err := os.ReadFile(specPath)
-	if err != nil || len(data) == 0 {
-		archDebug("no SPEC.md at %s: %v", specPath, err)
+	specText := ReadRigSpecText(mayorRigDir)
+	if strings.TrimSpace(specText) == "" {
+		archDebug("no SPEC.md under %s", mayorRigDir)
 		return nil, false, nil
 	}
-	specText := string(data)
 
 	archPath := filepath.Join(mayorRigDir, "architecture.md")
 	archData, archErr := os.ReadFile(archPath)
@@ -1035,8 +1033,7 @@ func SyncRigWorkflowProfileFromArchitecture(townRoot, rig string) (bool, error) 
 	env.Validation = inferTestRunnerFromPaths(env.Validation, authoritative)
 
 	archPhases := parseArchPhases(string(archData), env.Validation.LayoutRootDir())
-	specData, _ := os.ReadFile(filepath.Join(mayorRig, "SPEC.md"))
-	declared := DeclaredSpecPhaseHeadings(string(specData))
+	declared := DeclaredSpecPhaseHeadings(ReadRigSpecText(mayorRig))
 	if hasContract {
 		previous := env.Validation
 		env.Validation.ExplicitDeliveryContract = true
@@ -2149,10 +2146,10 @@ func slugify(s string) string {
 func ValidateRigWorkflowProfileForQA(townRoot, rig string, v WorkflowValidation) string {
 	problems := deliveryGraphProblems(v)
 	mayorRig := filepath.Join(townRoot, rig, "mayor", "rig")
-	spec, _ := os.ReadFile(filepath.Join(mayorRig, "SPEC.md"))
+	spec := ReadRigSpecText(mayorRig)
 	arch, _ := os.ReadFile(filepath.Join(mayorRig, "architecture.md"))
-	problems = append(problems, checkRuntimeLaunchCommandAlignment("architecture.md", string(arch), string(spec))...)
-	for _, title := range missingDeclaredPhases(DeclaredSpecPhaseHeadings(string(spec)), v.DeliveryPhases) {
+	problems = append(problems, checkRuntimeLaunchCommandAlignment("architecture.md", string(arch), spec)...)
+	for _, title := range missingDeclaredPhases(DeclaredSpecPhaseHeadings(spec), v.DeliveryPhases) {
 		problems = append(problems, fmt.Sprintf("SPEC delivery phase %q is missing; preserve its scope and assign concrete deliverables", title))
 	}
 	if paths, ok, prefixes := extractSpecLayoutPaths(mayorRig); ok {

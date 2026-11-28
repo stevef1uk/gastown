@@ -2029,73 +2029,59 @@ func validateAnalysisCommand(cmd, rig string) error {
 	return fmt.Errorf("analyst may only read REQUIREMENTS.md, write SPEC.md, and verify file sizes")
 }
 
+// commandReferencesSpecDoc reports whether a read-only shell command targets
+// SPEC.md, REQUIREMENTS.md, SPEC_AUDIT.md, or a linked multi-doc spec file (e.g. docs/specs/*.md).
+func commandReferencesSpecDoc(lower string) bool {
+	return strings.Contains(lower, "spec.md") ||
+		strings.Contains(lower, "requirements.md") ||
+		strings.Contains(lower, "spec_audit.md") ||
+		strings.Contains(lower, "docs/") ||
+		strings.Contains(lower, ".md")
+}
+
 // validateSpecAnalysisCommand blocks scope creep during rig-flow spec analysis.
-// Analyst may only inspect SPEC.md (and REQUIREMENTS.md if present).
+// Analyst may only inspect SPEC.md, linked spec docs, and REQUIREMENTS.md (strictly read-only).
 func validateSpecAnalysisCommand(cmd, rig string) error {
 	lower := strings.ToLower(cmd)
 
-	// Analyst is strictly read-only on SPEC.md during spec analysis.
-	if strings.Contains(lower, ">") {
+	// Analyst is strictly read-only on SPEC.md and linked spec docs during spec analysis.
+	if strings.Contains(lower, ">") || strings.Contains(lower, "sed -i") || strings.Contains(lower, "patch") {
 		return fmt.Errorf("analyst in spec analysis is read-only and may not write files")
 	}
 
-	if strings.Contains(lower, "cat ") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
+	if (strings.Contains(lower, "cat ") || strings.Contains(lower, "head ") || strings.Contains(lower, "tail ") ||
+		strings.Contains(lower, "grep") || strings.Contains(lower, "wc") || strings.Contains(lower, "diff") ||
+		strings.Contains(lower, "test -f")) && commandReferencesSpecDoc(lower) {
 		return nil
 	}
-	if (strings.Contains(lower, "head ") || strings.Contains(lower, "tail ")) && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	if strings.Contains(lower, "grep") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	if strings.Contains(lower, "wc") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	if strings.Contains(lower, "diff") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	if strings.Contains(lower, "test -f") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
+	if (strings.Contains(lower, "ls ") || strings.Contains(lower, "find ")) && strings.Contains(lower, "docs") {
 		return nil
 	}
 
-	return fmt.Errorf("analyst may only inspect SPEC.md and verify file contents")
+	return fmt.Errorf("analyst may only inspect SPEC.md (and linked spec docs under docs/) and verify file contents")
 }
 
 // validateSpecReviewCommand blocks scope creep before shell execution.
-// QA spec review may inspect REQUIREMENTS.md/SPEC.md/SPEC_AUDIT.md, or run gt rig spec-index.
+// QA spec review may inspect REQUIREMENTS.md/SPEC.md/linked spec docs/SPEC_AUDIT.md, or run gt rig spec-index.
 // QA is read-only on SPEC.md (Human-in-the-Loop makes all edits).
 func validateSpecReviewCommand(cmd, rig string) error {
 	lower := strings.ToLower(cmd)
 
-	// QA in spec review is strictly read-only on SPEC.md.
+	// QA in spec review is strictly read-only on SPEC.md and linked spec docs.
 	if strings.Contains(lower, ">") || strings.Contains(lower, "sed") || strings.Contains(lower, "patch") {
 		return fmt.Errorf("QA in spec review is read-only; human operator must edit SPEC.md")
 	}
 
-	// Reading REQUIREMENTS.md, SPEC.md, or SPEC_AUDIT.md.
-	if strings.Contains(lower, "cat ") && (strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec.md") || strings.Contains(lower, "spec_audit.md")) {
+	// Reading REQUIREMENTS.md, SPEC.md, linked spec docs, or SPEC_AUDIT.md.
+	if (strings.Contains(lower, "cat ") || strings.Contains(lower, "head ") || strings.Contains(lower, "tail ") ||
+		strings.Contains(lower, "grep") || strings.Contains(lower, "wc") || strings.Contains(lower, "diff") ||
+		strings.Contains(lower, "test -f")) && commandReferencesSpecDoc(lower) {
 		return nil
 	}
-	if (strings.Contains(lower, "head ") || strings.Contains(lower, "tail ")) && (strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	// grep on either file.
-	if strings.Contains(lower, "grep") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	// wc -c on either file.
-	if strings.Contains(lower, "wc") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
-		return nil
-	}
-	// diff between the two files or git diff/status.
-	if strings.Contains(lower, "diff") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
+	if (strings.Contains(lower, "ls ") || strings.Contains(lower, "find ")) && strings.Contains(lower, "docs") {
 		return nil
 	}
 	if strings.Contains(lower, "git diff") || strings.Contains(lower, "git status") {
-		return nil
-	}
-	// test -f on SPEC.md, REQUIREMENTS.md, or SPEC_AUDIT.md.
-	if strings.Contains(lower, "test -f") && (strings.Contains(lower, "spec.md") || strings.Contains(lower, "requirements.md") || strings.Contains(lower, "spec_audit.md")) {
 		return nil
 	}
 	// gt rig spec-index.
@@ -2103,7 +2089,7 @@ func validateSpecReviewCommand(cmd, rig string) error {
 		return nil
 	}
 
-	return fmt.Errorf("spec review may only read/diff SPEC.md/REQUIREMENTS.md/SPEC_AUDIT.md, or run gt rig spec-index")
+	return fmt.Errorf("spec review may only read/diff SPEC.md/linked spec docs/REQUIREMENTS.md/SPEC_AUDIT.md, or run gt rig spec-index")
 }
 
 func stripStderrRedirections(s string) string {
@@ -3693,13 +3679,13 @@ func validateTestPlanArtifacts(townRoot, rig string, hadCmdFailure, testPlanWrit
 	// Check for hallucinated requirements: TEST_PLAN.md should not have requirement IDs
 	// that don't appear in SPEC.md or architecture.md.
 	// Delivery phase IDs from the workflow profile are always valid.
-	specDoc, _ := os.ReadFile(filepath.Join(rigDir, "SPEC.md"))
+	specDoc := orchestrator.ReadRigSpecText(rigDir)
 	archDoc, _ := os.ReadFile(filepath.Join(rigDir, "architecture.md"))
 	var phaseIDs []string
 	for _, p := range v.DeliveryPhases {
 		phaseIDs = append(phaseIDs, p.ID)
 	}
-	if hallucinated := orchestrator.HallucinatedTestPlanRequirements(string(data), string(specDoc), string(archDoc), phaseIDs...); len(hallucinated) > 0 {
+	if hallucinated := orchestrator.HallucinatedTestPlanRequirements(string(data), specDoc, string(archDoc), phaseIDs...); len(hallucinated) > 0 {
 		return fmt.Errorf("TEST_PLAN.md has requirement IDs not found in SPEC.md or architecture.md: %v — do NOT invent requirements; only plan tests for requirements that EXPLICITLY appear in SPEC.md", hallucinated)
 	}
 	// Phase-coverage guard: every TEST-CARRYING delivery phase must have at least

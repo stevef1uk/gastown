@@ -38,6 +38,7 @@ If QA escalated a genuine runtime design defect, amend the named HTTP routes, AP
    ```
    CMD: cat {{town_root}}/{{rig}}/mayor/rig/SPEC.md
    ```
+   If `SPEC.md` is a multi-document index linking to files under `docs/specs/*.md` or `docs/TECH_STACK.md`, read the relevant linked area documents so your architecture covers every requirement ID, data model, route, and delivery phase across the full spec bundle.
 2. Edit **only** `architecture.md`. For initial creation use the heredoc below; for an existing document use targeted amendments. Match SPEC exactly (title, `layout_root`). Include **## Delivery phases** mapping all paths: {{all_required_files}} (or {{required_files}}). Note: if `{{all_required_files}}` includes E2E harness files required by `qa_verify_command` (e.g., `{{layout_root}}/docker-compose.yml`), keep them in `## Planned file layout` and the E2E phase as test-harness files even if SPEC describes them as harness-generated. Do not copy other rigs.
 3. Verify size **before** success (must be ≥ {{min_architecture_bytes}} bytes):
    ```

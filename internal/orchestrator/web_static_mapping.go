@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -51,11 +50,11 @@ func LoadWebStaticMappingFromRig(townRoot, rig string, _ WorkflowValidation) Web
 	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 	var merged strings.Builder
 	for _, name := range []string{"architecture.md", "SPEC.md", "plan.md"} {
-		data, err := os.ReadFile(filepath.Join(rigDir, name))
-		if err != nil {
+		body := readRigDoc(rigDir, name)
+		if body == "" {
 			continue
 		}
-		merged.Write(data)
+		merged.WriteString(body)
 		merged.WriteByte('\n')
 	}
 	return ParseWebStaticMapping(merged.String())

@@ -49,6 +49,10 @@ type WorkflowValidation struct {
 	// 0 means the project is not a server (CLI, library) — no port cleanup needed.
 	// Set during spec-index from SPEC.md; used by StopDevServersForRig.
 	DevServerPort int `yaml:"dev_server_port" json:"dev_server_port"`
+	// SpecFiles lists the resolved specification markdown files relative to mayor/rig
+	// (e.g. ["SPEC.md", "docs/specs/backend.md", "docs/TECH_STACK.md"]).
+	// Single-file rigs have ["SPEC.md"] (or empty for legacy profiles).
+	SpecFiles []string `yaml:"spec_files,omitempty" json:"spec_files,omitempty"`
 }
 
 // Artifact size guard defaults for rig-flow (gt rig spec-index / workflow-profile.json).

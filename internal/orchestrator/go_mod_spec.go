@@ -16,14 +16,13 @@ var goModBlockRequireLineRE = regexp.MustCompile(`(?m)^\s+(\S+)\s+(v[\w./+-]+|\S
 
 // RequiredGoModRequireDirectives parses require lines from SPEC.md (Module section).
 func RequiredGoModRequireDirectives(rigDir string) []string {
-	specPath := filepath.Join(rigDir, "SPEC.md")
-	data, err := os.ReadFile(specPath)
-	if err != nil {
+	specText := ReadRigSpecText(rigDir)
+	if specText == "" {
 		return nil
 	}
 	var out []string
 	seen := map[string]bool{}
-	for _, m := range goModRequireLineRE.FindAllStringSubmatch(string(data), -1) {
+	for _, m := range goModRequireLineRE.FindAllStringSubmatch(specText, -1) {
 		if len(m) < 3 {
 			continue
 		}
@@ -148,9 +147,7 @@ func ValidateGoModFile(rigDir string, v WorkflowValidation) error {
 	if err != nil {
 		return fmt.Errorf("go.mod missing at %s", filepath.ToSlash(filepath.Join(layout, "go.mod")))
 	}
-	specPath := filepath.Join(rigDir, "SPEC.md")
-	specData, _ := os.ReadFile(specPath)
-	specDoc := string(specData)
+	specDoc := ReadRigSpecText(rigDir)
 	canonical := canonicalGoModule(specDoc, v)
 	if canonical != "" {
 		if m := goModModuleLineRE.FindStringSubmatch(string(data)); len(m) >= 2 {
@@ -231,11 +228,11 @@ func ValidateGoModFileForBeadClose(rigDir string, v WorkflowValidation) error {
 
 // GoModBlockFromSpec returns the fenced Module block body from SPEC.md, or "".
 func GoModBlockFromSpec(rigDir string) string {
-	data, err := os.ReadFile(filepath.Join(rigDir, "SPEC.md"))
-	if err != nil {
+	specText := ReadRigSpecText(rigDir)
+	if specText == "" {
 		return ""
 	}
-	m := goModFenceRE.FindStringSubmatch(string(data))
+	m := goModFenceRE.FindStringSubmatch(specText)
 	if len(m) < 2 {
 		return ""
 	}
@@ -324,7 +321,7 @@ func FormatGoModBeadContext(rigDir string, v WorkflowValidation) string {
 	}
 	modPath := filepath.Join(rigDir, modRel)
 	_, exists := os.Stat(modPath)
-	canonical := canonicalGoModule(readFileString(filepath.Join(rigDir, "SPEC.md")), v)
+	canonical := canonicalGoModule(ReadRigSpecText(rigDir), v)
 
 	if exists == nil {
 		b.WriteString("### go.mod bead — already exists, verify and close\n")
