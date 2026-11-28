@@ -978,6 +978,16 @@ func extractSpecOverview(spec string) string {
 	return strings.TrimSpace(strings.Join(fallback, "\n"))
 }
 
+func trimSpecSectionAtNextBoundary(section string) string {
+	end := len(section)
+	for _, sep := range []string{"\n## ", "\n<!-- spec-doc:"} {
+		if j := strings.Index(section[1:], sep); j >= 0 && 1+j < end {
+			end = 1 + j
+		}
+	}
+	return section[:end]
+}
+
 func parseSpecPhases(spec string) []orchestrator.DeliveryPhase {
 	lower := strings.ToLower(spec)
 	// Prefer the hands-free contract block (Workflow & Delivery Contract) when present:
@@ -988,10 +998,7 @@ func parseSpecPhases(spec string) []orchestrator.DeliveryPhase {
 		if i < 0 {
 			continue
 		}
-		section := spec[i:]
-		if j := strings.Index(section[1:], "\n## "); j >= 0 {
-			section = section[:1+j]
-		}
+		section := trimSpecSectionAtNextBoundary(spec[i:])
 		if phases := parseContractFencePhases(section); len(phases) > 0 {
 			return phases
 		}
@@ -1011,10 +1018,7 @@ func parseSpecPhases(spec string) []orchestrator.DeliveryPhase {
 		if i < 0 {
 			continue
 		}
-		section := spec[i:]
-		if j := strings.Index(section[1:], "\n## "); j >= 0 {
-			section = section[:1+j]
-		}
+		section := trimSpecSectionAtNextBoundary(spec[i:])
 		// Try table format first (| Phase | Description | Success Criteria |)
 		phases := parsePhaseTable(section)
 		if len(phases) > 0 {
