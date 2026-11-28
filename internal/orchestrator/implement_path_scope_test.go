@@ -103,3 +103,75 @@ func (s *Store) AddLink(url string) error {
 	}
 }
 
+func TestValidateImplementWritePath_testBeadAllowsPastPhaseSourceBugfix(t *testing.T) {
+	dir := t.TempDir()
+	rig := "mockrig"
+	layout := "app"
+	rigDir := filepath.Join(dir, rig, "mayor", "rig")
+
+	pastSrc := layout + "/web/app.js"
+	pastTest := layout + "/internal/api/handlers_test.go"
+	activeTest := layout + "/e2e/contacts.spec.ts"
+	otherActiveTest := layout + "/e2e/deals.spec.ts"
+	futureFile := layout + "/docs/release.md"
+
+	for _, rel := range []string{pastSrc, pastTest, activeTest, otherActiveTest} {
+		abs := filepath.Join(rigDir, rel)
+		if err := os.MkdirAll(filepath.Dir(abs), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte("// existing content\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	v := WorkflowValidation{
+		LayoutRoot:        layout,
+		BeadTitleContains: "Implement",
+		QAVerifyCommand:   "cd app && npx playwright test",
+		RequiredFiles:     []string{activeTest, otherActiveTest},
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1-ui", RequiredFiles: []string{pastSrc, pastTest}},
+			{ID: "phase-2-e2e", RequiredFiles: []string{activeTest, otherActiveTest}},
+			{ID: "phase-3-docs", RequiredFiles: []string{futureFile}},
+		},
+		ActivePhaseIDField: "phase-2-e2e",
+	}
+
+	setListImplementBeadsByStatusHook(t, dir, rig, func(_, _ string, _ WorkflowValidation, status string) ([]PlanBead, error) {
+		switch status {
+		case "in_progress":
+			return []PlanBead{{ID: "b-e2e1", Title: "Implement " + activeTest + " per architecture"}}, nil
+		case "open":
+			return []PlanBead{{ID: "b-e2e2", Title: "Implement " + otherActiveTest + " per architecture"}}, nil
+		case "closed":
+			return []PlanBead{
+				{ID: "b-ui", Title: "Implement " + pastSrc + " per architecture"},
+				{ID: "b-ut", Title: "Implement " + pastTest + " per architecture"},
+			}, nil
+		}
+		return nil, nil
+	})
+
+	// Active E2E test bead CAN make a targeted edit to an existing past-phase source file (even if its bead is closed).
+	if err := ValidateImplementWritePath(dir, rig, "b-e2e1", pastSrc, v, false, "", nil); err != nil {
+		t.Fatalf("expected active test bead to edit past-phase source %s, got: %v", pastSrc, err)
+	}
+	// Active E2E test bead CANNOT edit a past-phase test file.
+	if err := ValidateImplementWritePath(dir, rig, "b-e2e1", pastTest, v, false, "", nil); err == nil {
+		t.Fatalf("expected active test bead to be blocked from editing past-phase test %s", pastTest)
+	}
+	// AllowedPastPhaseTestBugfixWrite itself does NOT grant access to another active-phase file.
+	if AllowedPastPhaseTestBugfixWrite(rigDir, activeTest, otherActiveTest, v) {
+		t.Fatalf("expected AllowedPastPhaseTestBugfixWrite to reject active-phase file %s", otherActiveTest)
+	}
+	// AllowedPastPhaseTestBugfixWrite itself does NOT grant access to a future-phase file.
+	if AllowedPastPhaseTestBugfixWrite(rigDir, activeTest, futureFile, v) {
+		t.Fatalf("expected AllowedPastPhaseTestBugfixWrite to reject future-phase file %s", futureFile)
+	}
+	// Non-test active bead CANNOT use the past-phase test bugfix exception.
+	if AllowedPastPhaseTestBugfixWrite(rigDir, layout+"/internal/api/handlers.go", pastSrc, v) {
+		t.Fatal("expected non-test active bead to be disallowed by AllowedPastPhaseTestBugfixWrite")
+	}
+}
+

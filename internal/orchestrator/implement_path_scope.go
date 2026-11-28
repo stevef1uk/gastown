@@ -261,6 +261,9 @@ func validateImplementWriteScope(townRoot, rig, activeBead, written string, v Wo
 		}
 		return nil
 	}
+	if AllowedPastPhaseTestBugfixWrite(rigDir, allowedPath, written, v) {
+		return nil
+	}
 	if AllowClosedDepFixForVerifyFailure(townRoot, rig, allowedPath, written, verifyOutput, v) {
 		return nil
 	}
@@ -335,6 +338,51 @@ func validateImplementWriteScope(townRoot, rig, activeBead, written string, v Wo
 		return fmt.Errorf("%w — %s", NewImplementWriteScopeError(townRoot, rig, allowedID, allowedPath, written, v), hint)
 	}
 	return NewImplementWriteScopeError(townRoot, rig, allowedID, allowedPath, written, v)
+}
+
+// AllowedPastPhaseTestBugfixWrite reports whether an active test/E2E implement bead
+// (e.g. e2e/*.spec.ts, *_test.go, test_*.py) may perform a targeted edit on an
+// already-delivered source file from an earlier completed delivery phase.
+// This allows E2E and integration test phases to fix real defects uncovered in
+// prior-phase backend/frontend code without looping through planning.
+func AllowedPastPhaseTestBugfixWrite(rigDir, activePath, written string, v WorkflowValidation) bool {
+	activePath = NormalizeBeadPathForLayout(filepath.ToSlash(strings.TrimSpace(activePath)), v.LayoutRoot)
+	written = NormalizeBeadPathForLayout(filepath.ToSlash(strings.TrimSpace(written)), v.LayoutRoot)
+	if activePath == "" || written == "" {
+		return false
+	}
+	if !IsTestImplementPath(activePath) || IsTestImplementPath(written) {
+		return false
+	}
+	if !v.HasPhasedDelivery() {
+		return false
+	}
+	activeIdx := v.ActivePhaseIndex()
+	if activeIdx <= 0 {
+		return false
+	}
+	// Never allow editing files owned by the active phase or any future phase via this exception.
+	for i := activeIdx; i < len(v.DeliveryPhases); i++ {
+		phaseFiles := v.DeliveryPhases[i].RequiredFiles
+		for _, req := range phaseFiles {
+			if PathMatchesImplementWrite(written, req, phaseFiles, v) {
+				return false
+			}
+		}
+	}
+	var pastFiles []string
+	for i := 0; i < activeIdx; i++ {
+		pastFiles = append(pastFiles, v.DeliveryPhases[i].RequiredFiles...)
+	}
+	for _, req := range pastFiles {
+		if PathMatchesImplementWrite(written, req, pastFiles, v) {
+			absPath := ResolveRequiredFileOnDisk(rigDir, req, v.LayoutRoot)
+			if info, err := os.Stat(absPath); err == nil && !info.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // requiredFilesBeforePath returns required_files that come before relPath in build order

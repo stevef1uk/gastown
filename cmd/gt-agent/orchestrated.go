@@ -2454,7 +2454,8 @@ func validateImplementationBeadFileWrite(cmd, townRoot, rig, activeBead string, 
 	}
 	allowedPath := orchestrator.ImplementBeadPathForID(townRoot, rig, allowedID, v)
 	if closedOnly, err := orchestrator.ImplementPathHasOnlyClosedBeads(townRoot, rig, written, v); err == nil && closedOnly &&
-		!orchestrator.AllowedCorrelatedPackageImplementWrite(allowedPath, written, v) {
+		!orchestrator.AllowedCorrelatedPackageImplementWrite(allowedPath, written, v) &&
+		!orchestrator.AllowedPastPhaseTestBugfixWrite(filepath.Join(townRoot, rig, "mayor", "rig"), allowedPath, written, v) {
 		var sc orchestrator.ImplementWriteScope
 		if scope != nil {
 			sc = *scope

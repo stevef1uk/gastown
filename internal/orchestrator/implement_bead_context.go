@@ -417,6 +417,10 @@ func formatUnitTestGuidanceForBead(townRoot, rig, beadPath string, v WorkflowVal
 			"These are mandatory outputs even though they are not separate required_files entries. Missing/stub tests or compile-only verification cannot satisfy bd close.\n" +
 			"Verify from mayor/rig: `" + verify + "`. All required tests must pass before closing."
 	}
+	pastPhaseBugfixHint := ""
+	if v.HasPhasedDelivery() && v.ActivePhaseIndex() > 0 {
+		pastPhaseBugfixHint = "\nIf tests uncover a real bug in an already-delivered source file from an earlier phase, you may make a targeted `EDIT:` to that source file to fix the defect, then re-run **Verify** before `bd close`."
+	}
 	// TypeScript/JavaScript test files — specific guidance before generic fallback
 	if IsTestImplementPath(beadPath) && (strings.HasSuffix(beadPath, ".test.ts") || strings.HasSuffix(beadPath, ".test.tsx") ||
 		strings.HasSuffix(beadPath, ".spec.ts") || strings.HasSuffix(beadPath, ".spec.tsx")) {
@@ -424,12 +428,12 @@ func formatUnitTestGuidanceForBead(townRoot, rig, beadPath string, v WorkflowVal
 			"Write Vitest tests using `@testing-library/react` for component tests.\n" +
 			"Test rendering, user interactions, state changes, and error states per SPEC.md.\n" +
 			"No trivial placeholder tests — each test must exercise real behavior from the spec.\n" +
-			"Run **Verify** (`npx vitest run`) before bd close.")
+			"Run **Verify** (`npx vitest run`) before bd close." + pastPhaseBugfixHint)
 	}
 	if IsTestImplementPath(beadPath) {
 		return strings.TrimSpace("### Unit tests (this bead)\n" +
 			"Implement or extend tests that prove **SPEC.md / plan.md acceptance** for this path — not smoke curls.\n" +
-			"Use table-driven or case-per-requirement tests; run **Verify** (go test / pytest -v) before bd close.")
+			"Use table-driven or case-per-requirement tests; run **Verify** (go test / pytest -v) before bd close." + pastPhaseBugfixHint)
 	}
 	if WorkflowUsesGo(v) && strings.HasSuffix(beadPath, ".go") && !IsServerMainImplementBead(beadPath) && !strings.HasSuffix(beadPath, "go.mod") {
 		testPath := CorrelatedTestPathForSource(beadPath, v)
