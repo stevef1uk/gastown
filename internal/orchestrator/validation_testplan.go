@@ -52,9 +52,19 @@ func mergeTestPlanRequiredFiles(townRoot, rig string, v *WorkflowValidation) {
 		default:
 			continue
 		}
-		f := filepath.ToSlash(strings.TrimSpace(strings.Trim(value, "`*")))
+		rawVal := strings.TrimSpace(value)
+		// Strip trailing parenthetical/prose commentary after a path or backticked path,
+		// e.g. "`helloworld/main.go` (no automated test file declared)".
+		if strings.HasPrefix(rawVal, "`") {
+			if end := strings.Index(rawVal[1:], "`"); end >= 0 {
+				rawVal = rawVal[1 : 1+end]
+			}
+		} else if idx := strings.Index(rawVal, " ("); idx > 0 {
+			rawVal = rawVal[:idx]
+		}
+		f := filepath.ToSlash(strings.TrimSpace(strings.Trim(rawVal, "`*")))
 		key := strings.ToLower(f) + "|" + id
-		if f == "" || seenRow[key] {
+		if f == "" || strings.ContainsAny(f, " \t()") || seenRow[key] {
 			continue
 		}
 		// Reject placeholder/signal paths that are NOT real files. The Tester can
