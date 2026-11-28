@@ -206,8 +206,15 @@ func (v WorkflowValidation) PhaseShipsAutomatedTests(p DeliveryPhase) bool {
 			sourcesOwnedByOtherTests[filepath.ToSlash(strings.TrimSpace(src))] = true
 		}
 	}
+	// An entrypoint phase explicitly verified by a real build/vet (and no test runner)
+	// does not require a companion main_test.go when dedicated test phases already exist.
+	buildOnlyVerify := strings.Contains(cmd, "go build") || strings.Contains(cmd, "go vet")
 	for _, f := range p.RequiredFiles {
-		if isSourceWithCompanionTest(f) && !sourcesOwnedByOtherTests[filepath.ToSlash(strings.TrimSpace(f))] {
+		norm := filepath.ToSlash(strings.TrimSpace(f))
+		if buildOnlyVerify && strings.EqualFold(filepath.Base(norm), "main.go") {
+			continue
+		}
+		if isSourceWithCompanionTest(f) && !sourcesOwnedByOtherTests[norm] {
 			return true
 		}
 	}

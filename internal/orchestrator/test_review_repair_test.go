@@ -70,7 +70,7 @@ func testReviewRepairFixture(t *testing.T, source, test string) (string, string,
 		CompletedPhaseIDsField: []string{"storage", "api"},
 		DeliveryPhases: []DeliveryPhase{
 			{ID: "storage", RequiredFiles: []string{source}},
-			{ID: "api", RequiredFiles: []string{"demo/server/main.go"}},
+			{ID: "api", RequiredFiles: []string{"demo/server/main.go"}, QAVerifyCommand: "cd demo && go test ./..."},
 			{ID: "browser", RequiredFiles: []string{"demo/tests/e2e.spec.js"}},
 		},
 	}
