@@ -2,6 +2,18 @@
 
 This guide explains the software-engineering controls in Gas Town's orchestrated workflows: how coding standards, security standards, and quality gates are defined, enforced, and customized by users.
 
+![Gas Town Workflow Concept Infographic](../design/pictures/gastown_workflow_concept_infographic.jpg)
+
+## Workflow at a Glance
+
+The infographic summarizes three layers:
+
+| Layer | What it represents | Where to configure |
+|-------|--------------------|--------------------|
+| **Customization & governance** | Coding standards/linters, security & compliance policies, workflow formulas/stack profiles/prompts/rules | `STANDARDS.md`, `SECURITY_STANDARDS.md`, `standards/*.md`, prompt files, template YAML |
+| **Core autonomous workflow pipeline** | Analysis → Architecture/Design → Planning & Task Tracking → Implementation → Automated Verification → Acceptance/QA, with Mayor recovery/self-healing feedback | `rig-flow.yaml` / `req-flow.yaml`, role prompts, orchestrator state machine |
+| **Delivery & assurance** | Release artifacts, requirements traceability (RTM), passing E2E/test suite, clean git delivery | QA/test gates, RTM/verification artifacts, git/PR workflow |
+
 ![Gas Town Workflow Extensions Architecture](../design/pictures/gastown_workflow_extensions_architecture.jpg)
 
 ## Overview
@@ -152,4 +164,5 @@ Before starting a rig-flow:
 - [SPEC authoring](spec-authoring.md)
 - [Workflow profile](../workflow-profile.md)
 - [Orchestrator design](../design/orchestrator.md)
+- [Platform re-architecture](../concepts/platform-rearchitecture.md)
 - [Town orchestrator assets README](../../internal/orchestrator/town/README.md)
