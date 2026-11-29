@@ -99,10 +99,12 @@ Assumes town root `~/gt`, rig `testgt2`, and `session_transport: "nats"` in `set
 
 Two pipeline templates are bundled:
 
-| Template | Entry point | Flow |
-|----------|-------------|------|
-| **`rig-flow`** | Existing `SPEC.md` | Mayor kickoff → Architect → Planner → Polecat → QA |
-| **`req-flow`** | Business `REQUIREMENTS.md` | Analyst → QA spec review → Architect → Planner → Polecat → QA |
+| Template | Entry point | Typical flow |
+|----------|-------------|--------------|
+| **`rig-flow`** | Existing `SPEC.md` | Kickoff → Spec analysis/review → Design/review → Planning/review → Test plan/review → Setup → Implementation → Test review → QA → Phase advance |
+| **`req-flow`** | Business `REQUIREMENTS.md` | Kickoff → Analysis (REQUIREMENTS→SPEC) → Spec review → Design/review → Planning/review → Test plan/review → Setup → Implementation → Test review → QA → Phase advance |
+
+See [Workflow states](#workflow-states) for the full state model and recovery paths. For authoring specs, see [SPEC authoring](../guides/spec-authoring.md).
 
 ### 1. Install and bring the town up
 
@@ -288,7 +290,11 @@ gt mayor workflow start rig-flow --rig testgt2
 
 ## Workflow validation and spec profile
 
-Rig-flow guards (bead title prefix, required files, min sizes, test command) are **per rig**, not baked into prompts as a fixed example project.
+Rig-flow guards (bead title prefix, required files, min sizes, test command) are **per rig**, not baked into prompts as a fixed example project. See [SPEC authoring](../guides/spec-authoring.md) for SPEC best practices.
+
+### Multi-file SPEC bundles
+
+`SPEC.md` can act as an index that refers to other local files. Gas Town discovers linked local markdown docs (and local HTML/HTM references such as mockups) within `mayor/rig`, BFS depth <= 2, cycle-safe. Supported references include standard markdown links and backticked local `.md/.html` paths. Agents receive a multi-document spec manifest so they can read the relevant linked files. See [SPEC authoring](../guides/spec-authoring.md#multi-file-specs-referring-to-other-files).
 
 ### Generate profile from SPEC
 
@@ -299,7 +305,7 @@ gt rig spec-index testgt2
 gt rig spec-index testgt2 --force   # after SPEC.md changes
 ```
 
-`gt rig add` and `gt rig adopt` run spec-index automatically when `SPEC.md` exists (best-effort; requires LLM endpoint).
+`gt rig add` and `gt rig adopt` run spec-index automatically when `SPEC.md` exists (best-effort; requires LLM endpoint). Set `GT_SKIP_SPEC_INDEX=1` to skip automatic indexing.
 
 Example profile fields (also sent to `gt-agent` on `fetch_task` and substituted into prompts):
 
@@ -396,6 +402,49 @@ orchestrator/
 | `GT_ORCH_POLL_INTERVAL` | `15s` | Idle poll interval for `--orchestrated` agents |
 | `GT_SESSION_TRANSPORT` | from settings | Town session transport (use `nats` with orchestrator) |
 
+## Workflow states
+
+The authoritative state graph is the template YAML:
+
+- `internal/orchestrator/town/templates/rig-flow.yaml`
+- `internal/orchestrator/town/templates/req-flow.yaml`
+
+### rig-flow states
+
+| State | Role | Purpose | Typical outcomes |
+|-------|------|---------|------------------|
+| `kickoff` | mayor | Verify rig/SPEC ready | `success`→`spec_analysis`, `failure`→`kickoff` |
+| `spec_analysis` | analyst | Audit SPEC for blocking contradictions | `success`→`spec_review`, `failure`→`spec_analysis` |
+| `spec_review` | qa | Vet findings; pause on genuine contradictions | `success`→`design`, `failure`→`spec_analysis`, `pause`→`spec_review` |
+| `design` | architect | Create/amend `architecture.md` | `success`→`design_review`, `failure`→`design` |
+| `design_review` | qa | Validate design against SPEC/profile | `success`→`planning`, `failure`→`design` |
+| `planning` | planner | Create beads + `plan.md` | `success`→`plan_review`, `failure`→`planning`, `timeout`→`planning`, arch/dependency failures→`design`/`planning` |
+| `plan_review` | qa | Verify beads match architecture/profile | `success`→`test_plan`, `failure`→`planning`, arch/dependency failures→`design`/`planning` |
+| `review_recovery` | mayor | Diagnose repeated review rejection | routes to planner/architect/tester/implementation/qa rework, or `pause` |
+| `test_plan` | tester | Write `TEST_PLAN.md` | `success`→`test_plan_review`, `failure`→`planning`, `architecture_failure`→`design` |
+| `test_plan_review` | qa | Validate test plan coverage/IDs | `success`→`project_setup`, `failure`→`test_plan`, `architecture_failure`→`design` |
+| `test_plan_rework` | tester | Rewrite test plan after gaps | `success`→`implementation`, `failure`→`test_plan_rework`, `architecture_failure`→`design` |
+| `project_setup` | setup | Initialize toolchain/deps | `success`→`implementation`, `failure`→`project_setup`, arch/dependency failures→`design`/`planning` |
+| `implementation` | polecat | Implement next bead, tests, close bead | `success`→`test_review`, `failure`→`planning`, `plan_gap`→`test_plan_rework`, `architecture_failure`→`design`, `checkpoint`/`timeout`→`implementation` |
+| `test_review` | tester | Verify tests exist/assert/run; check conformance | `success`→`qa_review`, `failure`/`contract_mismatch`→`implementation`, `plan_gap`→`test_plan_rework`, `architecture_failure`→`design`, `timeout`→`test_review` |
+| `qa_review` | qa | Static review + runtime smoke/verify | `task_passed`→`implementation`, `all_passed`→`advance_phase`, `failure`→`implementation`, `architecture_failure`→`design`, `verification_error`/`timeout`→`qa_review` |
+| `advance_phase` | internal | Advance delivery phase or complete | `timeout`→`planning` (guard); normal path advances/completes |
+
+`req-flow` is similar but starts with `analysis` (REQUIREMENTS→SPEC) before `spec_review`, and routes spec-review failure back to `analysis`.
+
+## Recovery and guardrails
+
+Recovery behavior is template-driven (`hooks`, `transitions`, `stuck_guard`, `rework_feedback`):
+
+- **Review recovery:** `review_failure_limit` routes repeated review failures to `review_recovery`; mayor selects a targeted rework owner.
+- **Verification errors:** QA `verification_error_limit` retries execution/reporting failures, then pauses/diagnoses instead of treating them as app defects.
+- **No-progress guard:** states like `design`/`design_review`/`implementation` can pause after repeated no-progress attempts against unchanged effective artifacts.
+- **Timeouts:** `state_timeout_seconds` + `on_timeout`/`on_state_timeout` run cleanup and transition via `timeout` (or recovery hook).
+- **Checkpointing:** implementation may checkpoint and return to `implementation` with fresh context.
+- **Pause/resume:** `spec_review` can `pause` for human SPEC clarification; resume by updating artifacts and resetting/restarting workflow as needed (`gt mayor workflow reset`, `gt orchestrator run/start`).
+
+Use `gt mayor workflow status`, `gt feed --plain`, and `~/gt/logs/orchestrator.log` to diagnose stalls before manual edits.
+
 ## Which sessions to watch (pipeline on `testgt2`)
 
 Pipeline agents use **orchestrated** `gt-agent` with rig-scoped `agent_id` where required.
@@ -406,26 +455,22 @@ Tail the **rig-scoped** session, not the town `hq-*` duplicate when a single rig
 | FSM state | Role | Session / log to tail | `fetch_task` agent_id |
 |-----------|------|------------------------|------------------------|
 | kickoff | mayor | `~/gt/mayor/typescript` | `mayor` |
+| spec_analysis | analyst | `~/gt/testgt2/analyst/typescript` | `testgt2/analyst` |
+| spec_review/design_review/plan_review/test_plan_review/qa_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
 | design | architect | `~/gt/testgt2/architect/typescript` | `testgt2/architect` |
 | planning | planner | `~/gt/planner/typescript` | `planner` (town-level) |
-| plan_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
+| test_plan/test_plan_rework/test_review | tester | `~/gt/testgt2/tester/typescript` | `testgt2/tester` |
 | project_setup | setup | `~/gt/testgt2/setup/typescript` | `testgt2/setup` |
 | implementation | polecat | `~/gt/testgt2/polecat/typescript` | `testgt2/polecat` |
-| qa_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
+| review_recovery | mayor | `~/gt/mayor/typescript` | `mayor` |
 
-### req-flow (additional states)
+### req-flow (additional/different states)
 
 | FSM state | Role | Session / log to tail | `fetch_task` agent_id |
 |-----------|------|------------------------|------------------------|
-| kickoff | mayor | `~/gt/mayor/typescript` | `mayor` |
 | analysis | analyst | `~/gt/testgt2/analyst/typescript` | `testgt2/analyst` |
-| spec_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
-| design | architect | `~/gt/testgt2/architect/typescript` | `testgt2/architect` |
-| planning | planner | `~/gt/planner/typescript` | `planner` (town-level) |
-| plan_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
-| project_setup | setup | `~/gt/testgt2/setup/typescript` | `testgt2/setup` |
-| implementation | polecat | `~/gt/testgt2/polecat/typescript` | `testgt2/polecat` |
-| qa_review | qa | `~/gt/testgt2/qa/typescript` | `testgt2/qa` |
+
+Other req-flow states follow the same role/session mapping as rig-flow.
 
 **Do not confuse with:**
 
@@ -570,13 +615,14 @@ Fingerprint state lives in `~/gt/orchestrator/workflow-stuck-state.json`.
 
 ### QA never gets a task (`ORCHESTRATED` only, no `Task wf=...`)
 
-1. Check workflow state — QA only runs in `qa_review`:
+1. Confirm the workflow is in a QA-owned state (`spec_review`, `design_review`, `plan_review`, `test_plan_review`, or `qa_review`):
    ```bash
    gt mayor workflow status
    cat ~/gt/orchestrator/instances.json
    ```
-2. If `current_state` is still `implementation`, polecat has not reported `success` yet.
-   Tail `~/gt/polecat/typescript`, not `testgt2/polecats/*`.
+2. If state is not QA-owned, tail the role that owns the current state. For implementation, tail `~/gt/<rig>/polecat/typescript`, not legacy `testgt2/polecats/*`.
+3. Confirm the workflow `rig` matches the QA session (`testgt2/qa`, not town `hq-qa`).
+4. If prompts/templates changed, run `gt orchestrator sync --update-changed` and restart orchestrator/QA session.
 3. Confirm you tail **`testgt2/qa/typescript`**, not `~/gt/qa/typescript` (`agent_id` must be `testgt2/qa`).
 4. In `logs/orchestrator.log`, look for:
    ```text
