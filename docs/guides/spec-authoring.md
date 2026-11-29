@@ -148,5 +148,6 @@ The profile carries derived validation inputs (layout root, required files, veri
 ## Related Docs
 
 - [Orchestrator concept](../concepts/orchestrator.md) — pipeline model, states, recovery, and commands
+- [Orchestration software engineering](orchestration-software-engineering.md) — coding/security/quality standards and gates
 - [Workflow profile](../workflow-profile.md) — how SPEC/layout/profile authority is derived
 - [Orchestrator design](../design/orchestrator.md) — technical FSM/template details

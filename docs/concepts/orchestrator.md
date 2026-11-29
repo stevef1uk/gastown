@@ -90,7 +90,7 @@ The orchestrator **does not replace** town or rig beads, convoys, or molecules. 
 **structured rig delivery pipeline** for a registered rig with SPEC, architecture, plan,
 and implementation beads.
 
-See [Molecules](molecules.md) for formula/wisp workflows used elsewhere.
+See [Molecules](molecules.md) for formula/wisp workflows used elsewhere. For coding/security/quality controls and how users customize them, see [Orchestration software engineering](../guides/orchestration-software-engineering.md).
 
 ## Quickstart: `rig-flow` / `req-flow` on `testgt2`
 
