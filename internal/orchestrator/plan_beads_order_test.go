@@ -380,6 +380,52 @@ func TestOrderRequiredFilesForImplementation_webBeforeHandlers(t *testing.T) {
 	}
 }
 
+func TestNextOpenImplementBead_followsPlanOrderOverProfileOrder(t *testing.T) {
+	t.Parallel()
+	townRoot := t.TempDir()
+	rig := "mockrig"
+	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
+	if err := os.MkdirAll(rigDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	plan := `## Bead map
+
+### handlers: linkshelf/internal/api/handlers.go per architecture
+- Scope: implement the API.
+
+### web: linkshelf/web/index.html per architecture
+- Scope: implement the web entrypoint.
+`
+	if err := os.WriteFile(filepath.Join(rigDir, "plan.md"), []byte(plan), 0644); err != nil {
+		t.Fatal(err)
+	}
+	v := WorkflowValidation{
+		LayoutRoot:        "linkshelf",
+		BeadTitleContains: "Implement linkshelf/",
+		RequiredFiles: []string{
+			"linkshelf/web/index.html",
+			"linkshelf/internal/api/handlers.go",
+		},
+	}
+	setListImplementBeadsByStatusHook(t, townRoot, rig, func(townRoot, rig string, v WorkflowValidation, status string) ([]PlanBead, error) {
+		switch status {
+		case "in_progress":
+			return []PlanBead{{ID: "web", Title: "Implement linkshelf/web/index.html per architecture"}}, nil
+		case "open":
+			return []PlanBead{{ID: "handlers", Title: "Implement linkshelf/internal/api/handlers.go per architecture"}}, nil
+		default:
+			return nil, nil
+		}
+	})
+	next, err := NextOpenImplementBead(townRoot, rig, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next == nil || next.ID != "handlers" {
+		t.Fatalf("next bead = %v, want handlers from plan.md order", next)
+	}
+}
+
 func TestEnforceSingleImplementInProgress_reopensOffHeadBead(t *testing.T) {
 	requireBdIntegration(t)
 	townRoot := t.TempDir()

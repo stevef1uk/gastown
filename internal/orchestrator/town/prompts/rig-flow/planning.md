@@ -67,6 +67,10 @@ Before finalizing beads and `plan.md`, reconcile **exported names** and **wire o
 
 Add **## Integration contract** to `plan.md` **only when the active phase includes a server entrypoint** (`cmd/.../main` in this phase's `required_files` — see note above): how the entrypoint obtains dependencies, how it registers routes (exact SPEC HTTP table), and which symbols each file **exports** (from architecture **per-file ownership**).
 
+## Queue order for shared verification gates
+
+When the active phase's `{{phase_qa_verify_command}}` checks the whole test set, the **## Bead map** is also the execution queue. Put unresolved implementation or verification debt first and already-green artifacts last: an already-green bead cannot close while an earlier bead still makes the shared gate red, so green-first ordering stalls the phase in implement → planning loops. Express real data/import/fixture dependencies with `Depends on:`; among otherwise independent beads, order the `### <id>: <path>` blocks by remaining work or failing evidence first. Do not invent dependencies, reopen or close beads from planning, or weaken `Verify:` to dodge the shared gate. On plan review rework that names a green-first queue, rewrite the Bead map order, not just its acceptance text.
+
 ## Rig context (from SPEC profile)
 
 {{spec_summary}}

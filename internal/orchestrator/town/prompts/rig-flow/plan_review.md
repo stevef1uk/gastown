@@ -75,6 +75,7 @@ Planner. Do not send plan-only defects to the Architect.
    - `bd list --status=open,in_progress,closed`: implement bead(s) per path in **this phase** `required_files` ({{required_files}}). Closed beads with green artifacts on disk satisfy planning coverage and are considered valid; do not fail for a missing bead when only closed canonical beads exist.
    - Titles contain `{{bead_title_contains}}` and the full repo-relative path.
    - `plan.md` **## Bead map**: one `### <real-id>: <path>` per active bead; IDs from **this session's** `bd list` only.
+   - When the active phase verification checks the whole test set, the Bead map is the execution queue. Reject green-first ordering when rework evidence shows later open beads still block that shared gate; name the unresolved beads that must move ahead of already-green ones. Do not invent dependencies — report block order only.
 
 5. **Tests scope and verification**
     - If `required_files` has **no** test files listed, plan must **not** mandate httptest, eslint, or "every bead must have unit tests".

@@ -74,7 +74,14 @@ func isNonTestOnlyFile(f string) bool {
 	switch base {
 	case "go.mod", "go.sum", "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "requirements.txt", "pyproject.toml", "poetry.lock", "uv.lock":
 		return true
-	case "dockerfile", ".dockerignore", "license":
+	case "dockerfile", ".dockerignore", "license", "pytest.ini", "tox.ini", "setup.cfg":
+		return true
+	}
+	// Tool config files are setup deliverables, not tests. A phase owning only
+	// these plus static assets and manifests is setup-only even when its verify
+	// command reruns a backend suite as a regression gate.
+	if strings.HasSuffix(base, ".config.ts") || strings.HasSuffix(base, ".config.js") ||
+		strings.HasSuffix(base, ".config.mjs") || base == "tsconfig.json" || base == "jsconfig.json" {
 		return true
 	}
 	if strings.HasSuffix(base, ".md") || strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, ".yaml") || strings.HasSuffix(base, ".yml") {

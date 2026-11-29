@@ -540,7 +540,7 @@ func EnforceSingleImplementInProgress(townRoot, rig string, v WorkflowValidation
 }
 
 // PromoteImplementQueueHead enforces a single in_progress implement bead and promotes the
-// profile-order queue head from open→in_progress when needed.
+// plan.md-order queue head from open→in_progress when needed.
 func PromoteImplementQueueHead(townRoot, rig string, v WorkflowValidation) (promoted string, reopened []string, err error) {
 	reopened, err = EnforceSingleImplementInProgress(townRoot, rig, v)
 	if err != nil {
@@ -571,7 +571,43 @@ func PromoteImplementQueueHead(townRoot, rig string, v WorkflowValidation) (prom
 	return next.ID, reopened, nil
 }
 
-// NextOpenImplementBead returns the next bead to implement following profile order (open or in_progress).
+func planOrderedRequiredFiles(townRoot, rig string, v WorkflowValidation, active []PlanBead) []string {
+	planPath := filepath.Join(townRoot, rig, "mayor", "rig", "plan.md")
+	data, err := os.ReadFile(planPath)
+	if err != nil {
+		return nil
+	}
+	activeByID := make(map[string]PlanBead, len(active))
+	for _, bead := range active {
+		activeByID[bead.ID] = bead
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, match := range planBeadSectionRE.FindAllStringSubmatch(string(data), -1) {
+		if len(match) < 3 {
+			continue
+		}
+		id := strings.TrimSpace(match[1])
+		if _, ok := activeByID[id]; !ok {
+			continue
+		}
+		beadPath := NormalizePlannerBeadPath(extractPlanBeadMapPath(match[0]), v.LayoutRoot, rig)
+		if beadPath == "" || !IsValidImplementBeadPath(beadPath) {
+			continue
+		}
+		for _, want := range v.RequiredFiles {
+			if !pathMatchesRequiredForProfile(beadPath, []string{want}, v) || seen[want] {
+				continue
+			}
+			seen[want] = true
+			out = append(out, want)
+			break
+		}
+	}
+	return out
+}
+
+// NextOpenImplementBead returns the next bead to implement following plan.md order when available (open or in_progress).
 func NextOpenImplementBead(townRoot, rig string, v WorkflowValidation) (*PlanBead, error) {
 	if len(v.RequiredFiles) == 0 {
 		return nil, nil
@@ -608,10 +644,25 @@ func NextOpenImplementBead(townRoot, rig string, v WorkflowValidation) (*PlanBea
 	// Use refinery worktree for verify evaluation since polecat implements there
 	rigDir := filepath.Join(townRoot, rig, "refinery", "rig")
 	eval := NewImplementBeadVerifyEvaluator(rigDir, v)
-	order := OrderRequiredFilesForImplementation(v.RequiredFiles)
+	profileOrder := OrderRequiredFilesForImplementation(v.RequiredFiles)
+	order := planOrderedRequiredFiles(townRoot, rig, v, active)
+	if len(order) == 0 {
+		order = profileOrder
+	}
 	order, err = dependencyBuildOrder(order, deliveryFileDependencies(filepath.Join(townRoot, rig, "mayor", "rig"), v))
 	if err != nil {
 		return nil, err
+	}
+	ordered := map[string]bool{}
+	for _, want := range order {
+		ordered[want] = true
+	}
+	for _, want := range profileOrder {
+		if ordered[want] {
+			continue
+		}
+		ordered[want] = true
+		order = append(order, want)
 	}
 	known := map[string]bool{}
 	for _, bead := range inProgress {
