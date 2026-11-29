@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"encoding/json"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,21 +55,12 @@ func waitPortOccupied(t *testing.T, port int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if occupied := portOccupied(port); occupied {
+		if occupied := devPortOccupied(port); occupied {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("port %d never became occupied", port)
-}
-
-func portOccupied(port int) bool {
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err != nil {
-		return true
-	}
-	_ = ln.Close()
-	return false
 }
 
 func TestFindForeignDevPortListeners_foreignListenerOutsideRig(t *testing.T) {

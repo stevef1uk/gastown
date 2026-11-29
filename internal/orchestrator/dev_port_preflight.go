@@ -57,9 +57,7 @@ func classifyPortOwner(port int, rigRoot string) *ForeignPortListener {
 	}
 	// Bind probe mirrors what the rig dev server does (Go listens with
 	// SO_REUSEADDR, so TIME_WAIT sockets do not cause false positives).
-	probe, err := net.Listen("tcp", ":"+strconv.Itoa(port))
-	if err == nil {
-		_ = probe.Close()
+	if !devPortOccupied(port) {
 		return nil
 	}
 	owner, foreign := foreignOwnerDesc(port, rigRoot)
@@ -67,6 +65,18 @@ func classifyPortOwner(port int, rigRoot string) *ForeignPortListener {
 		return nil
 	}
 	return &ForeignPortListener{Port: port, Owner: owner}
+}
+
+func devPortOccupied(port int) bool {
+	portStr := strconv.Itoa(port)
+	for _, addr := range []string{":" + portStr, "127.0.0.1:" + portStr} {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			return true
+		}
+		_ = probe.Close()
+	}
+	return false
 }
 
 // foreignOwnerDesc best-effort identifies who holds the port. It reports
@@ -111,8 +121,7 @@ func foreignOwnerDesc(port int, rigRoot string) (string, bool) {
 	// Re-probe the port before reporting an unidentified listener: a short-lived
 	// rig server (e.g. smoke or Playwright webServer) may have exited between the
 	// initial bind probe and lsof.
-	if probe, err := net.Listen("tcp", ":"+strconv.Itoa(port)); err == nil {
-		_ = probe.Close()
+	if !devPortOccupied(port) {
 		return "", false
 	}
 	return "unidentified listener (not owned by rig)", true
