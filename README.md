@@ -1,5 +1,7 @@
 # Gas Town Orchestrator (Freeride Fork)
 
+![Gas Town Workflow Concept Infographic](docs/design/pictures/gastown_workflow_concept_infographic.jpg)
+
 A deterministic, multi-agent software delivery fork of [Gas Town](https://github.com/steveyegge/gastown). This fork focuses on **orchestrated rig workflows** (FSM-driven), **Freeride-backed model routing**, and **delivery assurance** (quality gates, RTM, auditable artifacts) rather than the legacy tmux-centric autonomous model.
 
 ## What This Fork Adds
