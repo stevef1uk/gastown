@@ -13,6 +13,29 @@ A deterministic, multi-agent software delivery fork of [Gas Town](https://github
 - **Software engineering controls**: coding/security standards, deterministic secret scanning, artifact/profile validation, and per-rig workflow profiles.
 - **Requirements Traceability Matrix (RTM)**: `gt rig rtm` correlates SPEC/TEST_PLAN/beads/tests into terminal/Markdown/HTML/JSON reports with audit mode.
 
+## What's cool?
+
+Capabilities below are present in the codebase; treat this as a feature tour, not a test report.
+
+- **Cost and token control**
+  - **Generated-code cache** (`internal/orchestrator/code_cache.go`): stores each generated file with an MD5 and validated flag, so unchanged, already-validated output is not regenerated.
+  - **Hard budgets** (`internal/orchestrator/execution_budget.go`): per-workflow and per-rig token/dollar limits (including the `$5` / `$25` and `60M` token ceilings shown in the TUI). Reservations are never refunded on errors, so the ledger can only over-count, never under-count.
+  - **Incremental edits only**: full-file overwrites of files larger than 4 KB are rejected; agents must patch instead of rewriting.
+  - **Optional `codeindex` integration**: gives agents targeted code context instead of whole files; enabled automatically when the binary is in `PATH`.
+- **Quality and safety**
+  - **Separate roles**: analyst, architect, planner, tester, polecat (implementer), and QA review each other's work.
+  - **Write guards and deterministic checks**: Go syntax and compile checks, stub detection, import/module fixes, port/dev-server preflight, runtime smoke tests, and HTTP endpoint probes.
+  - **Secret scanning** (`internal/orchestrator/security_scan.go`): flags likely secrets in rig code.
+  - **Test-plan and requirements traceability**: `gt rig rtm` shows a requirements traceability matrix for SPEC → beads → tests, with audit mode for gaps.
+- **Specs and models**
+  - **Multi-document spec bundles** (`internal/orchestrator/spec_bundle.go`): `SPEC.md` can link to other files, such as `docs/specs/backend.md`, and they are loaded as one spec.
+  - **Per-role model config** with an LLM judge that tolerates `<think>` tags from models such as DeepSeek and Qwen.
+  - **Self-learning** (`internal/orchestrator/polecat_learnings.go`): the implementer records short rules from verification fixes and QA rework, with hit counts, so it avoids repeating mistakes.
+- **Resilience**
+  - **Stuck-workflow detection and repair**: finds stalled rigs and applies deterministic repair steps.
+  - **Pause, resume, and reset to an earlier state** (`gt mayor workflow pause|resume|reset`), plus timeouts and heartbeats.
+  - **Dolt reliability handling** and respawn of crashed pipeline agents.
+
 ## Quick Start (Orchestrator + Freeride)
 
 ### 1. Prerequisites
@@ -63,8 +86,10 @@ gt rig rtm <rig> --audit    # exit non-zero on gaps/failures
 | Command | Purpose |
 |---------|---------|
 | `gt up` / `gt down` | Start/stop town services |
+| `gt up --orchestrator-only` | Start town services needed by the orchestrator |
 | `gt orchestrator status` / `sync` | Orchestrator process and template/prompt sync |
-| `gt mayor workflow start\|status\|reset` | Manage workflow instances |
+| `gt mayor workflow start\|status\|pause\|resume\|reset` | Manage workflow instances |
+| `gt feed [--problems --convoys --plain --since 5m]` | Real-time event/agent activity feed, including stuck-agent problems view |
 | `gt rig spec-index <rig> --force` | Regenerate `.gastown/workflow-profile.json` from SPEC |
 | `gt rig rtm <rig> [--summary --web --audit --json -o ...]` | Requirements traceability/reporting |
 | `./freeride -check-models` | Verify Freeride `models.yaml` model IDs still exist |
