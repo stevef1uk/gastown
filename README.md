@@ -33,7 +33,7 @@ curl -s http://localhost:11434/v1/models | head
 ```bash
 # build/install gt binaries from gastown checkout as needed
 cd ~/gt
-gt up
+gt up --orchestrator-only
 gt orchestrator status
 ```
 
