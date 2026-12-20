@@ -30,7 +30,9 @@ Capabilities below are present in the codebase; treat this as a feature tour, no
 - **Specs and models**
   - **Multi-document spec bundles** (`internal/orchestrator/spec_bundle.go`): `SPEC.md` can link to other files, such as `docs/specs/backend.md`, and they are loaded as one spec.
   - **Per-role model config** with an LLM judge that tolerates `<think>` tags from models such as DeepSeek and Qwen.
-  - **Self-learning** (`internal/orchestrator/polecat_learnings.go`): the implementer records short rules from verification fixes and QA rework, with hit counts, so it avoids repeating mistakes.
+  - **Self-learning & recursive workflow improvement**:
+    - *Level 1 (automatic)* (`internal/orchestrator/polecat_learnings.go`): the implementer automatically captures concise rules from `LEARN:` directives, verification fixes, and QA rework into project/town stores with hit counts so it avoids repeating mistakes.
+    - *Level 2 (eval-gated, on-demand)* (`internal/orchestrator/evolution/`, `self-improve.yaml`): `gt orchestrator evolve` mines `.events.jsonl` rework hotspots and high-hit Level 1 learnings, validates prompt/standard edits against strict allowlist and byte-budget guardrails, runs baseline-vs-candidate fixture evals via `internal/llm` + `models.json`, and promotes passing changes on an `evolve/...` branch for human PR review.
 - **Resilience**
   - **Stuck-workflow detection and repair**: finds stalled rigs and applies deterministic repair steps.
   - **Pause, resume, and reset to an earlier state** (`gt mayor workflow pause|resume|reset`), plus timeouts and heartbeats.
@@ -81,6 +83,21 @@ gt rig rtm <rig> --web      # writes <rig>/mayor/rig/rtm.html
 gt rig rtm <rig> --audit    # exit non-zero on gaps/failures
 ```
 
+### 6. Workflow Self-Improvement (Level 2)
+
+Level 1 (`polecat_learnings`) runs automatically during workflows. Level 2 (`self-improve`) is on-demand and PR-gated (never auto-merges or modifies Go code):
+
+```bash
+# Mine rework hotspots and high-hit learnings ready to graduate into standards
+gt orchestrator evolve mine --window-days 0
+
+# Validate a candidate prompt/standard diff (allowlist + byte budgets, no LLM calls)
+gt orchestrator evolve check-diff
+
+# Run baseline vs. candidate fixture evals using internal/llm + models.json
+gt orchestrator evolve eval --repeat 2 --output .gastown/evolution-scorecard.md
+```
+
 ## Core Commands
 
 | Command | Purpose |
@@ -88,6 +105,7 @@ gt rig rtm <rig> --audit    # exit non-zero on gaps/failures
 | `gt up` / `gt down` | Start/stop town services |
 | `gt up --orchestrator-only` | Start town services needed by the orchestrator |
 | `gt orchestrator status` / `sync` | Orchestrator process and template/prompt sync |
+| `gt orchestrator evolve mine\|check-diff\|eval` | Level 2 workflow self-improvement mining, guardrails, and A/B eval gate |
 | `gt mayor workflow start\|status\|pause\|resume\|reset` | Manage workflow instances |
 | `gt feed [--problems --convoys --plain --since 5m]` | Real-time event/agent activity feed, including stuck-agent problems view |
 | `gt rig spec-index <rig> --force` | Regenerate `.gastown/workflow-profile.json` from SPEC |
@@ -103,6 +121,7 @@ gt rig rtm <rig> --audit    # exit non-zero on gaps/failures
 - [Orchestration software engineering](docs/guides/orchestration-software-engineering.md) — coding/security/quality standards and gates
 - [Workflow profile](docs/workflow-profile.md) — spec/profile authority and validation
 - [Orchestrator design](docs/design/orchestrator.md) — technical implementation details
+- [Workflow self-improvement (Level 2)](docs/design/workflow-self-improvement.md) — eval-gated prompt and coding standard evolution
 - [Town orchestrator assets](internal/orchestrator/town/README.md) — templates/prompts/hooks/states
 
 ### Freeride Integration
