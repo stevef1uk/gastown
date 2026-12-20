@@ -322,7 +322,8 @@ func validateGoImplementationCommand(cmd, townRoot, rig, mayorRigDir, activeBead
 			return fmt.Errorf("for this bead use compile verify only — use: %s", verifyHint)
 		}
 	}
-	if orchestrator.IsFrontendImplementPath(beadPath) && strings.Contains(lower, "go test") {
+	if orchestrator.IsFrontendImplementPath(beadPath) && strings.Contains(lower, "go test") &&
+		!isAllowedPhaseVerifyRuntimeCommand(cmd, v) {
 		return fmt.Errorf("frontend bead %s: go test does not apply to web assets — use EDIT:/WRITE: on the file, then bd close after the artifact validates", beadPath)
 	}
 	if strings.Contains(lower, "go test") && isFrontendGoTestCommand(lower) {

@@ -117,13 +117,19 @@ states:
     hooks:
       prompt_context: [spec_bundle_manifest, design_draft_context, spec_runtime_commands]
       pre_run: [prune_rig_root_junk]
-      max_cmd_turns: 15
+      max_cmd_turns: 30
       cmd_guard: design
       cmd_rewrites: [rig_placeholders, spec_md_case, spec_md_after_cd, arch_md_after_cd, unwrap_bash_lc]
       track: design
       artifacts: design
       no_progress_limit: 3
       progress_files: [architecture.md]
+      max_tokens: 8192
+      truncation_nudge: |
+        Your previous reply hit the model output token limit and was cut off. Do not reproduce the whole document in one reply.
+        When architecture.md is missing, write a minimal skeleton first, then append or patch one section at a time with targeted
+        WRITE:/EDIT: commands. When amending, use sed/patch for only the named defects. Finish the current command and JSON
+        outcome before adding more prose.
       retry_hint: |
         One CMD: per line. FIRST read SPEC and the full existing architecture.md. On any rework, use sed -i or patch for the named defects and directly affected references; preserve unrelated content and completed phases. Use a single-quoted heredoc only for a missing document. After wc -c meets minimum and validation passes, summarize the amendment.
       failure_hint: |
@@ -186,6 +192,11 @@ states:
       state_timeout_seconds: 1800
       on_timeout: [sync_planning_on_timeout]
       max_cmd_turns: 20
+      max_tokens: 16384
+      truncation_nudge: |
+        Your previous reply hit the model output token limit and was cut off. Do not rewrite the whole plan.md in one reply.
+        Amend it with targeted sed/patch commands (one CMD per line) limited to the review-named defects, e.g. the specific
+        bead Verify lines or dependency edges. Use a heredoc only when plan.md is missing, and then write it one section at a time.
       empty_response_suffix: "Reply with CMD: lines. Run: CMD: cd {{rig}}/mayor/rig && bd list --status=open && wc -c plan.md. If beads exist and plan.md >= {{min_plan_bytes}} bytes, send {\"outcome\":\"success\",\"summary\":\"beads and plan.md ready\"}. Otherwise bd create missing beads."
       cmd_guard: planning
       cmd_rewrites: [rig_placeholders, spec_md_case, spec_md_after_cd, plan_md_after_cd, plan_md_wc_dir, bd_list_limit, unwrap_bash_lc]
@@ -430,6 +441,9 @@ states:
       # - Small context / local models (<=48k ctx, e.g. Inkling, local MoE): 15-20 (avoids attention degradation and prompt runaway)
       # - Large context / capable models (>=128k/200k ctx, e.g. Claude 3.5/3.7, DeepSeek-V3/R1, GPT-4o): 50-100
       max_cmd_turns: 80
+      max_tokens: 16384
+      review_failure_limit: 3
+      review_recovery_state: review_recovery
       # execution_batch_size: number of closed beads before checkpointing and respawning with fresh turn-1 context.
       # - Small context / local models (<=48k ctx): 1 or 2 (resets context after each bead to keep tokens low)
       # - Large context / capable models (>=128k/200k ctx): 8 (default) or higher
@@ -590,6 +604,11 @@ states:
       cmd_timeout_seconds: 900
       append_go_compile_context: true
       max_cmd_turns: 24
+      max_tokens: 8192
+      truncation_nudge: |
+        Your previous reply hit the model output token limit and was cut off. Return a compact but complete report:
+        at most 8 findings, prioritize P0/P1 defects, and finish the JSON object. Each retained finding still needs
+        its own summary, repair_bead_ids, and evidence. Do not repeat the whole response or narrate reasoning.
       pre_run: [ensure_dolt_auto_commit, ensure_dolt_schema_health, reconcile_implement_beads]
       per_turn: [repair_requirements]
       cmd_guard: qa

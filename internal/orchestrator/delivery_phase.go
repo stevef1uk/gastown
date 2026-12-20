@@ -265,15 +265,44 @@ func (v WorkflowValidation) UnionRequiredFiles() []string {
 	return union
 }
 
-// RequiredFilesForCompletedAndActive returns paths for completed phases + the active phase.
-// Used by planning validation to catch missing files from completed phases that never
-// actually got created, without blocking on future phases.
+// PriorCompletedPhaseIDs returns completed phase IDs that precede the active delivery phase.
+// When a workflow rewinds to an earlier phase for repair, phases after the active phase are
+// stashed off disk by EnsurePhaseBoundaryIsolation and must not be treated as in-scope for
+// disk/test validation or TEST_PLAN ownership checks until restored.
+func (v WorkflowValidation) PriorCompletedPhaseIDs() []string {
+	if !v.HasPhasedDelivery() {
+		return nil
+	}
+	activeIdx := v.ActivePhaseIndex()
+	if activeIdx < 0 {
+		return v.CompletedPhaseIDs()
+	}
+	indexByID := make(map[string]int, len(v.DeliveryPhases))
+	for i, p := range v.DeliveryPhases {
+		if id := strings.TrimSpace(p.ID); id != "" {
+			indexByID[id] = i
+		}
+	}
+	var prior []string
+	for _, id := range v.CompletedPhaseIDs() {
+		trimmed := strings.TrimSpace(id)
+		if idx, ok := indexByID[trimmed]; ok && idx >= activeIdx {
+			continue
+		}
+		prior = append(prior, id)
+	}
+	return prior
+}
+
+// RequiredFilesForCompletedAndActive returns paths for prior completed phases + the active phase.
+// Used by planning and test validation to catch missing files from completed phases that precede
+// the active phase, without demanding future/stashed phases during a rewind.
 func (v WorkflowValidation) RequiredFilesForCompletedAndActive() []string {
 	if !v.HasPhasedDelivery() {
 		return normalizePathList(v.RequiredFiles)
 	}
 	completed := make(map[string]bool)
-	for _, id := range v.CompletedPhaseIDs() {
+	for _, id := range v.PriorCompletedPhaseIDs() {
 		completed[id] = true
 	}
 	seen := make(map[string]bool)

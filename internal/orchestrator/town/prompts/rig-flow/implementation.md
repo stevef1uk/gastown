@@ -31,9 +31,15 @@ separate message (no tools):
 {"outcome":"dependency_blocked","dependency":{"consumer":"<active-phase required path>","dependency":"<future-phase required path>","evidence":"<failed command and exact relevant diagnostic>"}}
 ```
 The orchestrator checks phase ownership and routes the evidence to the architect
-for a reviewed phase-plan repair, then Planner refreshes the beads. Do not move
-files between phases yourself. Missing files owned by the current phase are
-implementation work; broken earlier-phase providers use normal failure recovery.
+for a reviewed phase-plan repair, then Planner refreshes the beads. Use plain
+project file paths only for `consumer` and `dependency` (no bead IDs, role names,
+or prose). Do not move files between phases yourself. Missing files owned by the
+current phase are implementation work; when the active phase's architecture or
+plan extends an already-delivered earlier-phase interface or sibling file in the
+same package (e.g. adding new methods to a store interface and its existing
+implementations), apply targeted `EDIT:` updates to those earlier-phase files in
+place instead of failing back to planning. Genuine broken earlier-phase
+providers outside your package use normal failure recovery.
 Third-party packages and unavailable services are not future-phase project files.
 If a non-source bead's artifact validates, close it without waiting for a full
 phase build that needs remaining beads; the complete phase check is mandatory

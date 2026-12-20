@@ -246,7 +246,7 @@ echo "Using compose CLI: ${DC}"
 # Preflight: refuse to run when disk is nearly full — a full E2E cycle pulls a
 # ~1.5GB Playwright image and writes node_modules; running at 100% corrupts
 # builds mid-flight (GH: disk-full left a 186GB stale compose volume behind).
-avail_kb=$(df -k --output=avail / | tail -1 | tr -d ' ')
+avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
 if [ "${avail_kb:-0}" -lt 10485760 ]; then
     echo "ERROR: less than 10GB free on / ($(( avail_kb / 1024 / 1024 ))GB). Free space first:"
     echo "  docker system prune -af --volumes   # removes stopped + unused volumes"

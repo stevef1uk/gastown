@@ -17,6 +17,16 @@ func TestStateHooks_EffectiveMaxCmdTurns(t *testing.T) {
 	}
 }
 
+func TestStateHooks_MaxTokensAndTruncationNudgeOverride(t *testing.T) {
+	h := StateHooks{}.ApplyOverrides(StateHooks{MaxTokens: 8192, TruncationNudge: "compact report"})
+	if h.MaxTokens != 8192 || h.TruncationNudge != "compact report" {
+		t.Fatalf("override lost: %+v", h)
+	}
+	if h.ApplyOverrides(StateHooks{}).MaxTokens != 8192 {
+		t.Fatal("empty override must preserve max_tokens")
+	}
+}
+
 func TestStateHooks_RequireExplicitOutcomeOverride(t *testing.T) {
 	h := StateHooks{}.ApplyOverrides(StateHooks{RequireExplicitOutcome: true})
 	if !h.RequireExplicitOutcome || !h.ApplyOverrides(StateHooks{}).RequireExplicitOutcome {

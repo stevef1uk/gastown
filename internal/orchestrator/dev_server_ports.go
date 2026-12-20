@@ -134,10 +134,15 @@ func lsofPIDsOnTCPPort(lsofPath string, port int) []string {
 		{"-ti", fmt.Sprintf(":%d", port)},
 	} {
 		out, err := exec.Command(lsofPath, args...).CombinedOutput()
-		if err != nil {
+		if err != nil && !strings.Contains(err.Error(), "no child processes") {
 			continue
 		}
-		pids := strings.Fields(strings.TrimSpace(string(out)))
+		var pids []string
+		for _, tok := range strings.Fields(strings.TrimSpace(string(out))) {
+			if _, nerr := strconv.Atoi(tok); nerr == nil {
+				pids = append(pids, tok)
+			}
+		}
 		if len(pids) > 0 {
 			return pids
 		}

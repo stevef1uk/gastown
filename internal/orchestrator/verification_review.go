@@ -126,6 +126,9 @@ func normalizeVerificationReviewResult(townRoot, rig string, v WorkflowValidatio
 	if IsVerificationErrorOutcome(outcome) || IsTimeoutOutcome(outcome) {
 		return "verification_error", summary
 	}
+	if isLLMTruncationSummary(summary) {
+		return "verification_error", strings.TrimSpace(summary)
+	}
 	report, structured := ParseQAFailureReport(summary)
 	if (IsFailureOutcome(outcome) || IsArchitectureReworkOutcome(outcome)) &&
 		IsQAAgentShellError(qaFailureSummary(summary)) && (!structured || len(qaFailureRepairBeadIDs(report)) == 0) {
@@ -244,6 +247,12 @@ func normalizeVerificationReviewResult(townRoot, rig string, v WorkflowValidatio
 		}
 	}
 	return outcome, summary
+}
+
+func isLLMTruncationSummary(summary string) bool {
+	lower := strings.ToLower(strings.TrimSpace(summary))
+	return strings.HasPrefix(lower, "llm response truncated at token limit") ||
+		strings.HasPrefix(lower, "llm response was truncated at token limit")
 }
 
 func (inst *WorkflowInstance) recordVerificationError(state, outcome string, limit int) {

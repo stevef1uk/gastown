@@ -1550,7 +1550,7 @@ func (v WorkflowValidation) PromptVars() map[string]string {
 	if activeID != "" {
 		seenPhase[activeID] = true
 	}
-	for _, c := range v.CompletedPhaseIDs() {
+	for _, c := range v.PriorCompletedPhaseIDs() {
 		if !seenPhase[c] {
 			phaseIDs = append(phaseIDs, c)
 			seenPhase[c] = true
@@ -1583,7 +1583,7 @@ func (v WorkflowValidation) PromptVars() map[string]string {
 	allPhaseIDsStr := strings.Join(allPhaseIDs, ", ")
 	var testPhaseIDs, setupPhaseIDs, outOfScopePhaseIDs []string
 	for _, phase := range v.DeliveryPhases {
-		if v.PhaseShipsAutomatedTests(phase) {
+		if v.PhaseRequiresTestPlanBlock(phase) {
 			testPhaseIDs = append(testPhaseIDs, phase.ID)
 		} else {
 			setupPhaseIDs = append(setupPhaseIDs, phase.ID)
@@ -1598,7 +1598,7 @@ func (v WorkflowValidation) PromptVars() map[string]string {
 		outOfScopePhaseIDsStr = "none (all phases in scope)"
 	}
 
-	completedPhaseIDs := v.CompletedPhaseIDs()
+	completedPhaseIDs := v.PriorCompletedPhaseIDs()
 	completedPhaseIDsStr := strings.Join(completedPhaseIDs, ", ")
 	if len(completedPhaseIDs) == 0 {
 		completedPhaseIDsStr = "none"

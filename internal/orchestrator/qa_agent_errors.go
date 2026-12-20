@@ -16,6 +16,11 @@ func IsQAAgentShellError(text string) bool {
 		"can't cd", "cannot cd", "can't cd to", "cannot cd to",
 		"cd: can't", "cd: no such file",
 		"exit status 127", "command not found",
+		"unexpected eof while looking for matching",
+		"syntax error: unexpected end of file",
+		"syntax error near unexpected token",
+		"minimax[: no such file or directory",
+		"]minimax[",
 	} {
 		if strings.Contains(lower, needle) {
 			return true

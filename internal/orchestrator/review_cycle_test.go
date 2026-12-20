@@ -35,6 +35,12 @@ func TestReqFlowMatchesRigFlowAfterIntake(t *testing.T) {
 	if got := rig.States["qa_review"].Hooks.ReviewRecoveryState; got != "review_recovery" {
 		t.Fatalf("rig-flow qa_review recovery = %q, want review_recovery", got)
 	}
+	if got := rig.States["implementation"].Hooks.ReviewFailureLimit; got != 3 {
+		t.Fatalf("rig-flow implementation failure limit = %d, want 3", got)
+	}
+	if got := rig.States["implementation"].Hooks.ReviewRecoveryState; got != "review_recovery" {
+		t.Fatalf("rig-flow implementation recovery = %q, want review_recovery", got)
+	}
 	for name, state := range rig.States {
 		if name == "kickoff" || name == "spec_analysis" || name == "spec_review" {
 			continue

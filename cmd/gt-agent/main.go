@@ -1010,11 +1010,19 @@ func parseLLMResponse(response string) (cmds []string, doneSummary string, hallu
 
 		// Inside a heredoc body — collect verbatim until terminator.
 		if heredocTerm != "" {
-			scriptBuf = append(scriptBuf, line)
 			if trimmed == heredocTerm {
+				scriptBuf = append(scriptBuf, line)
 				heredocTerm = ""
 				heredocJustClosed = true
+				continue
 			}
+			if strings.TrimSpace(stripDSMLTrailer(stripHTMLTagsFromShellCommand(trimmed))) == heredocTerm {
+				scriptBuf = append(scriptBuf, heredocTerm)
+				heredocTerm = ""
+				heredocJustClosed = true
+				continue
+			}
+			scriptBuf = append(scriptBuf, line)
 			continue
 		}
 

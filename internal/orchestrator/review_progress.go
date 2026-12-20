@@ -20,10 +20,21 @@ const (
 // Repeating it after one repair is strong evidence that the diagnosis or owner is wrong.
 const contractMismatchReviewLimit = 2
 
+// Raw LLM truncation is independent of contract progress. Bound it so a model
+// that keeps hitting the output token limit pauses with an accurate reason
+// instead of spinning on design → design forever or burning the no-progress budget.
+const truncationErrorLimit = 3
+
 // Review progress is template-configured, persisted, and scoped to a workflow.
 // Cosmetic architecture amendments cannot reset a profile-based progress budget.
-func (inst *WorkflowInstance) recordReviewProgress(townRoot, rig, state, outcome string, hooks StateHooks) {
+func (inst *WorkflowInstance) recordReviewProgress(townRoot, rig, state, outcome, summary string, hooks StateHooks) {
 	if hooks.NoProgressLimit <= 0 || len(hooks.ProgressFiles) == 0 || rig == "" {
+		return
+	}
+	// An LLM output truncation is a model/transport limit, not evidence that the
+	// agent reviewed the artifacts and chose not to change them. Counting it would
+	// pause the workflow with a misleading "no progress" reason after retries.
+	if IsFailureOutcome(outcome) && isLLMTruncationSummary(summary) {
 		return
 	}
 	if !IsFailureOutcome(outcome) {
@@ -58,6 +69,30 @@ func (inst *WorkflowInstance) recordReviewProgress(townRoot, rig, state, outcome
 		}
 		if inst.PendingRework != nil {
 			inst.PendingRework.Feedback += fmt.Sprintf("\n\nWorkflow paused: %s. Correct the effective contract, then resume the workflow; repeated unchanged failures will pause it again.", pauseReason)
+		}
+	}
+}
+
+// recordTruncationError bounds raw LLM truncation failures per state. Truncation
+// is a model output budget problem, not a review verdict, so it pauses with a
+// dedicated reason after truncationErrorLimit occurrences and resets otherwise.
+func (inst *WorkflowInstance) recordTruncationError(state, outcome, summary string) {
+	if !IsFailureOutcome(outcome) || !isLLMTruncationSummary(summary) {
+		delete(inst.TruncationErrors, state)
+		return
+	}
+	if inst.TruncationErrors == nil {
+		inst.TruncationErrors = map[string]int{}
+	}
+	inst.TruncationErrors[state]++
+	if inst.TruncationErrors[state] >= truncationErrorLimit {
+		inst.Status = "paused"
+		reason := fmt.Sprintf("%s LLM responses were truncated at the output token limit %d times; reduce the response size or raise max_tokens before resuming", state, inst.TruncationErrors[state])
+		if inst.PauseReason == "" {
+			inst.PauseReason = reason
+		}
+		if inst.PendingRework != nil {
+			inst.PendingRework.Feedback += "\n\n" + reason + "."
 		}
 	}
 }

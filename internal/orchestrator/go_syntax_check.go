@@ -60,21 +60,41 @@ func GoFileAtMayorRigParses(townRoot, rig, relPath string) bool {
 	return !ImplementGoBytesCorrupted(data)
 }
 
-// FormatCorruptedGoFileRecoveryHint returns feedback when verify shows syntax errors on the active file.
+// FormatCorruptedGoFileRecoveryHint returns feedback when verify shows Go compiler
+// syntax errors on one of the given .go files. Shell syntax errors (e.g. /bin/sh
+// "syntax error near unexpected token") must not trigger false Go file corruption hints.
 func FormatCorruptedGoFileRecoveryHint(cmdOutput string, paths []string) string {
-	if !strings.Contains(cmdOutput, "syntax error") {
+	if !strings.Contains(cmdOutput, "syntax error") || IsQAAgentShellError(cmdOutput) {
 		return ""
 	}
 	for _, p := range paths {
-		if strings.HasSuffix(p, ".go") {
-			return strings.TrimSpace(fmt.Sprintf(`### Corrupted Go file recovery
+		if !strings.HasSuffix(p, ".go") {
+			continue
+		}
+		if !goSyntaxErrorCitesFile(cmdOutput, p) {
+			continue
+		}
+		return strings.TrimSpace(fmt.Sprintf(`### Corrupted Go file recovery
 **%s** does not compile (stacked EDIT/search-replace fragments). Do **not** apply more small EDIT patches.
 
 Replace the entire file in one shot:
 - **WRITE:** %s`+"\n"+`then a complete, valid Go source body until `+"`---END WRITE---`"+`
 - Match **Architecture contract**, **SPEC**, and **Codeindex symbols** exactly — do not invent alternate exported names.
 - Then run **Verify** before `+"`bd close`"+`.`, p, p))
-		}
 	}
 	return ""
+}
+
+func goSyntaxErrorCitesFile(cmdOutput, relPath string) bool {
+	base := filepath.Base(filepath.ToSlash(strings.TrimSpace(relPath)))
+	if base == "" || base == "." || !strings.HasSuffix(base, ".go") {
+		return false
+	}
+	needle := base + ":"
+	for _, line := range strings.Split(cmdOutput, "\n") {
+		if strings.Contains(line, "syntax error") && strings.Contains(line, needle) {
+			return true
+		}
+	}
+	return false
 }

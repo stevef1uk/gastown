@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -376,6 +377,97 @@ func TestVerificationReview_RewindsToCompletedPhaseRepairOwner(t *testing.T) {
 	}
 }
 
+func TestNormalizeVerificationReviewResult_TruncatedLLMResponse(t *testing.T) {
+	summary := "LLM response truncated at token limit (finish_reason=length, model=test); reduce the response size or raise max_tokens"
+	outcome, got := normalizeVerificationReviewResult("", "", WorkflowValidation{}, "fail", summary)
+	if outcome != "verification_error" || got != summary {
+		t.Fatalf("outcome=%q summary=%q", outcome, got)
+	}
+}
+
+func TestVerificationErrorsDoNotBurnReviewFailureBudget(t *testing.T) {
+	m, id, _, town, rig := verificationReviewFixture(t)
+	tpl := m.templates["qa-errors"]
+	qa := tpl.States["qa_review"]
+	qa.Hooks.ReviewFailureLimit = 3
+	qa.Hooks.ReviewRecoveryState = "review_recovery"
+	tpl.States["qa_review"] = qa
+	tpl.States["review_recovery"] = State{Role: "mayor", Transitions: map[string]Transition{"implementation_rework": {To: "implementation"}}}
+	m.templates["qa-errors"] = tpl
+
+	setListImplementBeadsByStatusHook(t, town, rig, func(_, _ string, _ WorkflowValidation, status string) ([]PlanBead, error) {
+		if status == "closed" {
+			return []PlanBead{{ID: "sa-1", Title: "Implement product/main.py per architecture"}}, nil
+		}
+		return nil, nil
+	})
+	prevUpdate := bdUpdateImplementBeadStatusHook
+	bdUpdateImplementBeadStatusHook = func(_, _, _, _ string) error { return nil }
+	t.Cleanup(func() { bdUpdateImplementBeadStatusHook = prevUpdate })
+
+	for i := 0; i < 2; i++ {
+		next, err := m.CompleteTask(id, "verification_error", "sample/qa", "LLM response truncated at token limit (finish_reason=length)", "", nil)
+		if err != nil {
+			t.Fatalf("verification_error %d failed: %v", i+1, err)
+		}
+		if next != "qa_review" {
+			t.Fatalf("verification_error %d moved to %q, want qa_review", i+1, next)
+		}
+	}
+	// The first real code/test failure must go to implementation (not escalate straight to review_recovery).
+	next, err := m.CompleteTask(id, "failure", "sample/qa", `{"summary":"missing route","findings":[{"summary":"missing route","repair_bead_ids":["sa-1"],"evidence":"GET /api/projects returned 404"}]}`, "", nil)
+	if err != nil {
+		t.Fatalf("first real failure errored: %v", err)
+	}
+	if next != "implementation" {
+		t.Fatalf("first real failure after 2 verification_errors routed to %q, want implementation", next)
+	}
+	if got := m.instances[id].ReviewEscalations["qa_review:foundation"]; got != 0 {
+		t.Fatalf("expected 0 escalations after first real failure, got %d", got)
+	}
+}
+
+func TestQAFailureReopensStructuredBeadsEvenWhenPendingReworkSummaryExists(t *testing.T) {
+	m, id, _, town, rig := verificationReviewFixture(t)
+	// Simulate an existing pending rework summary (e.g. from a prior QA turn) AND
+	// a structured QA failure report whose evidence mentions "exit 1".
+	m.instances[id].PendingRework = &WorkflowRework{
+		FromState: "qa_review",
+		Outcome:   "verification_error",
+		Summary:   "prior truncated summary",
+	}
+	setListImplementBeadsByStatusHook(t, town, rig, func(_, _ string, _ WorkflowValidation, status string) ([]PlanBead, error) {
+		if status == "closed" {
+			return []PlanBead{
+				{ID: "sa-1", Title: "Implement product/main.py per architecture"},
+				{ID: "sa-2", Title: "Implement product/web/app.js per architecture"},
+			}, nil
+		}
+		return nil, nil
+	})
+	var reopened []string
+	prevUpdate := bdUpdateImplementBeadStatusHook
+	bdUpdateImplementBeadStatusHook = func(_, _, beadID, status string) error {
+		if status == "open" {
+			reopened = append(reopened, beadID)
+		}
+		return nil
+	}
+	t.Cleanup(func() { bdUpdateImplementBeadStatusHook = prevUpdate })
+
+	report := `{"summary":"missing routes","findings":[{"summary":"missing route","repair_bead_ids":["sa-1"],"evidence":"grep returned no matches (exit 1)"},{"summary":"missing handler","repair_bead_ids":["sa-2"],"evidence":"app.js missing submit handler"}]}`
+	next, err := m.CompleteTask(id, "failure", "sample/qa", report, "", nil)
+	if err != nil {
+		t.Fatalf("CompleteTask failed: %v", err)
+	}
+	if next != "implementation" {
+		t.Fatalf("next = %q, want implementation", next)
+	}
+	if len(reopened) != 2 || reopened[0] != "sa-1" || reopened[1] != "sa-2" {
+		t.Fatalf("expected structured QA report to reopen [sa-1 sa-2], got %v", reopened)
+	}
+}
+
 func TestVerificationReviewWorkflowConfiguration(t *testing.T) {
 	for _, name := range []string{"rig-flow", "req-flow"} {
 		data, err := os.ReadFile(filepath.Join("town", "templates", name+".yaml"))
@@ -390,6 +482,29 @@ func TestVerificationReviewWorkflowConfiguration(t *testing.T) {
 		if qa.Hooks.VerificationErrorLimit != 3 || qa.Transitions["verification_error"].To != "qa_review" || qa.Transitions["timeout"].To != "qa_review" || qa.Transitions["failure"].To != "implementation" {
 			t.Fatalf("%s: incorrect review routing: %+v", name, qa)
 		}
+		if qa.Hooks.MaxTokens != 8192 || strings.TrimSpace(qa.Hooks.TruncationNudge) == "" {
+			t.Fatalf("%s: QA output budget/truncation guidance missing: %+v", name, qa.Hooks)
+		}
+	}
+}
+
+func TestDesignOutputBudgetConfiguration(t *testing.T) {
+	for _, name := range []string{"rig-flow", "req-flow"} {
+		data, err := os.ReadFile(filepath.Join("town", "templates", name+".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var template WorkflowTemplate
+		if err := yaml.Unmarshal(data, &template); err != nil {
+			t.Fatal(err)
+		}
+		design := template.States["design"]
+		if design.Hooks.MaxTokens != 8192 || strings.TrimSpace(design.Hooks.TruncationNudge) == "" {
+			t.Fatalf("%s: design output budget/truncation guidance missing: %+v", name, design.Hooks)
+		}
+		if design.Transitions["failure"].To != "design" {
+			t.Fatalf("%s: design failure must stay in design, got %q", name, design.Transitions["failure"].To)
+		}
 	}
 }
 
@@ -400,4 +515,89 @@ func mustListImplementBeads(t *testing.T, townRoot, rig string, v WorkflowValida
 		t.Fatal(err)
 	}
 	return beads
+}
+
+func TestTruncateWorkflowSummary_PreservesLargeStructuredQAReportJSON(t *testing.T) {
+	t.Parallel()
+	var findings []QAFinding
+	for i := 0; i < 8; i++ {
+		findings = append(findings, QAFinding{
+			Summary:       fmt.Sprintf("Finding %d: %s", i+1, strings.Repeat("detailed defect explanation ", 15)),
+			RepairBeadIDs: []string{fmt.Sprintf("ta-%03d", i+1)},
+			Evidence:      strings.Repeat("observed command output evidence ", 20),
+			Paths:         []string{fmt.Sprintf("taskboard/internal/web/file_%d.go", i+1)},
+		})
+	}
+	report := QAFailureReport{
+		Summary:  "Stage 1: multiple phase-1-app defects across store and API",
+		Findings: findings,
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) <= maxWorkflowReworkFeedback {
+		t.Fatalf("test fixture should exceed %d bytes, got %d", maxWorkflowReworkFeedback, len(raw))
+	}
+
+	got := truncateWorkflowSummary(string(raw), maxWorkflowReworkSummary)
+	if strings.HasPrefix(got, "...(truncated)") {
+		t.Fatalf("structured QA report was head-sliced into invalid JSON: %q", got[:80])
+	}
+	parsed, ok := ParseQAFailureReport(got)
+	if !ok {
+		t.Fatalf("truncated structured QA report is no longer valid QAFailureReport JSON: %q", got)
+	}
+	gotIDs := QAFailureRepairBeadIDs(parsed)
+	if len(gotIDs) != 8 {
+		t.Fatalf("expected all 8 repair_bead_ids preserved, got %v", gotIDs)
+	}
+	if len(parsed.Findings) != 8 || len(parsed.Findings[0].Paths) != 1 || parsed.Findings[0].Paths[0] != "taskboard/internal/web/file_1.go" {
+		t.Fatalf("first finding path lost after compaction: %+v", parsed.Findings)
+	}
+}
+
+func TestVerificationReview_LargeMultiFindingReportPreservesValidJSONInPendingRework(t *testing.T) {
+	m, id, _, town, rig := verificationReviewFixture(t)
+	status := map[string]string{"b-main": "closed", "b-web": "closed"}
+	beads := []PlanBead{
+		{ID: "b-main", Title: "Implement product/main.py per architecture"},
+		{ID: "b-web", Title: "Implement product/web/app.js per architecture"},
+	}
+	setListImplementBeadsByStatusHook(t, town, rig, func(_, _ string, _ WorkflowValidation, wanted string) ([]PlanBead, error) {
+		var out []PlanBead
+		for _, bead := range beads {
+			if status[bead.ID] == wanted {
+				out = append(out, bead)
+			}
+		}
+		return out, nil
+	})
+	previous := bdUpdateImplementBeadStatusHook
+	bdUpdateImplementBeadStatusHook = func(_, _, id, value string) error { status[id] = value; return nil }
+	t.Cleanup(func() { bdUpdateImplementBeadStatusHook = previous })
+
+	report := QAFailureReport{
+		Summary: "Stage 1: large multi-finding report exceeding 2000 bytes",
+		Findings: []QAFinding{
+			{Summary: "missing project routes " + strings.Repeat("x", 900), RepairBeadIDs: []string{"b-main"}, Evidence: "grep returned exit 1 " + strings.Repeat("e", 500), Paths: []string{"product/main.py"}},
+			{Summary: "missing frontend wiring " + strings.Repeat("y", 900), RepairBeadIDs: []string{"b-web"}, Evidence: "app.js missing fetch " + strings.Repeat("f", 500), Paths: []string{"product/web/app.js"}},
+		},
+	}
+	data, _ := json.Marshal(report)
+	if len(data) <= maxWorkflowReworkSummary {
+		t.Fatalf("expected report > %d bytes, got %d", maxWorkflowReworkSummary, len(data))
+	}
+	if next, err := m.CompleteTask(id, "failure", "", string(data), "", nil); err != nil || next != "implementation" {
+		t.Fatalf("CompleteTask: next=%q err=%v", next, err)
+	}
+	persisted := m.instances[id].PendingRework.Summary
+	parsed, ok := ParseQAFailureReport(persisted)
+	if !ok {
+		t.Fatalf("PendingRework.Summary is not valid QAFailureReport JSON: %q", persisted[:min(120, len(persisted))])
+	}
+	scope := QAReworkWriteScopeFromTransition(town, rig, "qa_review", "implementation", persisted)
+	if !scope.BeadCited("b-main") || !scope.BeadCited("b-web") || !scope.PathCited("product/main.py") || !scope.PathCited("product/web/app.js") {
+		t.Fatalf("scope lost cited beads or paths: %+v (parsed=%+v)", scope, parsed)
+	}
 }

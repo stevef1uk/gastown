@@ -620,6 +620,28 @@ func TestUnwrapJSONCommandArray_cmdKeyWithExtraFields(t *testing.T) {
 	}
 }
 
+func TestPreprocessOrchestratedResponse_stripsMinimaxChannelMarkers(t *testing.T) {
+	in := "CMD: ls -R sample/mayor/rig/app/internal sample/mayor/rig/app/web sample/mayor/rig/app/cmd]<]minimax[>[<tool_call>\n]<]minimax[>[\n"
+	cmds := parseOrchestratedCommands(in)
+	if len(cmds) != 1 {
+		t.Fatalf("want 1 cmd, got %d: %v", len(cmds), cmds)
+	}
+	if strings.Contains(cmds[0], "minimax") || strings.Contains(cmds[0], "<tool_call") {
+		t.Fatalf("sentinel leaked into command: %q", cmds[0])
+	}
+	if !strings.Contains(cmds[0], "app/cmd") {
+		t.Fatalf("command lost its path: %q", cmds[0])
+	}
+}
+
+func TestUnwrapDSMLToolCalls_execCommand(t *testing.T) {
+	in := "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"exec_command\">\n<｜DSML｜parameter name=\"cmd\" string=\"true\">cd sample/mayor/rig && cat SPEC.md</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>"
+	cmds := parseOrchestratedCommands(in)
+	if len(cmds) != 1 || cmds[0] != "cd sample/mayor/rig && cat SPEC.md" {
+		t.Fatalf("DSML exec_command not unwrapped: got %v", cmds)
+	}
+}
+
 func TestStripChannelMarkers_replacesWithNewline(t *testing.T) {
 	in := "CMD: bd list --limit=0<|message|>prose text"
 	got := stripChannelMarkers(in)
@@ -1013,3 +1035,137 @@ func TestStripHTMLTagsFromShellCommand(t *testing.T) {
 	}
 }
 
+func TestParseOrchestratedCommands_FunctionEqualsXML(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "tool_call_function_parameter_shell",
+			in:   "<tool_call>\n<function=CMD>\n<parameter=shell>\ncd tasks/mayor/rig && bd list\n</parameter>\n</function>\n</tool_call>",
+			want: "cd tasks/mayor/rig && bd list",
+		},
+		{
+			name: "function_parameter_command",
+			in:   "<function=CMD>\n<parameter=command>\ncd tasks/mayor/rig && bd list --status=closed --limit=0\n</parameter>\n</function>\n</tool_call>",
+			want: "cd tasks/mayor/rig && bd list --status=closed --limit=0",
+		},
+		{
+			name: "function_positional_parameter_pair",
+			in:   "<function=CMD>\n<parameter>shell</parameter>\n<parameter>cd tasks/mayor/rig && go test ./...</parameter>\n</function>",
+			want: "cd tasks/mayor/rig && go test ./...",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmds := parseOrchestratedCommands(tc.in)
+			if len(cmds) != 1 || cmds[0] != tc.want {
+				t.Fatalf("parseOrchestratedCommands() = %v, want [%q]", cmds, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseOrchestratedCommands_LeakedXMLToolTags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("glued_tool_call_with_arg_value", func(t *testing.T) {
+		in := "I'll start by running the required commands: bead list and the verify command.<tool_call>CMD: cd tasks/mayor/rig && bd list --status=closed --limit=0</arg_value></tool_call><tool_call>CMD: cd tasks/mayor/rig && cd taskboard && go test ./...</arg_value></tool_call>"
+		cmds := parseOrchestratedCommands(in)
+		want := []string{
+			"cd tasks/mayor/rig && bd list --status=closed --limit=0",
+			"cd tasks/mayor/rig && cd taskboard && go test ./...",
+		}
+		if len(cmds) != len(want) {
+			t.Fatalf("parseOrchestratedCommands() = %q, want %q", cmds, want)
+		}
+		for i := range want {
+			if cmds[i] != want[i] {
+				t.Errorf("cmd[%d] = %q, want %q", i, cmds[i], want[i])
+			}
+		}
+	})
+
+	t.Run("trailing_parameter_and_function_close_tags", func(t *testing.T) {
+		in := "CMD: cd tasks/mayor/rig/taskboard && go test ./... </parameter> </function>"
+		cmds := parseOrchestratedCommands(in)
+		if len(cmds) != 1 || cmds[0] != "cd tasks/mayor/rig/taskboard && go test ./..." {
+			t.Fatalf("parseOrchestratedCommands() = %q", cmds)
+		}
+	})
+
+	t.Run("end_response_function_tag_after_cmd", func(t *testing.T) {
+		in := "CMD: cd tasks/mayor/rig && bd list --status=closed --flat --limit=0\n<function=END_RESPONSE>\n</function>"
+		cmds := parseOrchestratedCommands(in)
+		if len(cmds) != 1 || cmds[0] != "cd tasks/mayor/rig && bd list --status=closed --flat --limit=0" {
+			t.Fatalf("parseOrchestratedCommands() = %q", cmds)
+		}
+	})
+
+	t.Run("unclosed_end_response_function_tag", func(t *testing.T) {
+		in := "CMD: cd tasks/mayor/rig && bd list --flat\n<function=END_RESPONSE>"
+		cmds := parseOrchestratedCommands(in)
+		if len(cmds) != 1 || cmds[0] != "cd tasks/mayor/rig && bd list --flat" {
+			t.Fatalf("parseOrchestratedCommands() = %q", cmds)
+		}
+	})
+
+	t.Run("function_cmd_with_parameter_cd", func(t *testing.T) {
+		in := "<tool_call>\n<function=CMD>\n<parameter=cd>\ntasks/mayor/rig && go test ./...\n</parameter>\n</function>\n</tool_call>"
+		cmds := parseOrchestratedCommands(in)
+		if len(cmds) != 1 || cmds[0] != "cd tasks/mayor/rig && go test ./..." {
+			t.Fatalf("parseOrchestratedCommands() = %q", cmds)
+		}
+	})
+}
+
+func TestPreprocessOrchestratedResponse_DoesNotSplitEnglishProseReRead(t *testing.T) {
+	t.Parallel()
+	in := `Actually, let me re-read: "Incremental fixes only". Also check thread: and rewrite: prose.`
+	got := preprocessOrchestratedResponse(in)
+	if strings.Contains(got, "\nread:") || strings.Contains(got, "\nREAD:") || strings.Contains(got, "\nwrite:") {
+		t.Fatalf("normal English prose was split into fake native tool call:\n%s", got)
+	}
+	// Uppercase glued native tool marker still splits cleanly.
+	glued := "done.READ: taskboard/internal/store/store.go"
+	if out := preprocessOrchestratedResponse(glued); !strings.Contains(out, "done.\nREAD: taskboard/internal/store/store.go") {
+		t.Fatalf("uppercase glued READ: should still split, got:\n%s", out)
+	}
+}
+
+func TestSanitizeOrchestratedShellCommandStripsDSMLTrailer(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"cd tasks/mayor/rig && bd list --status=open</｜DSML｜ parameter>", "cd tasks/mayor/rig && bd list --status=open"},
+		{"cd taskboard && go build ./...</｜｜DSML｜｜ parameter>", "cd taskboard && go build ./..."},
+		{"cd tasks/mayor/rig && ls web/</｜｜DSML｜｜ parameter>", "cd tasks/mayor/rig && ls web/"},
+		{"cd tasks/mayor/rig && git log --oneline -5</br>", "cd tasks/mayor/rig && git log --oneline -5"},
+		{"cd tasks/mayor/rig && ls taskboard/<br/>", "cd tasks/mayor/rig && ls taskboard/"},
+	} {
+		got, changed := sanitizeOrchestratedShellCommand(tc.in)
+		if !changed || got != tc.want {
+			t.Fatalf("in=%q: got %q changed=%v, want %q", tc.in, got, changed, tc.want)
+		}
+	}
+}
+
+func TestParseLLMResponse_heredocTerminatorWithTrailingNoise(t *testing.T) {
+	resp := "CMD: cd tasks/mayor/rig && cat > TEST_PLAN.md << 'EOF'\n# Test Plan\nline<br/>kept\nEOF</br>\n"
+	cmds, _, hallucinated := parseLLMResponse(resp)
+	if hallucinated {
+		t.Fatal("unexpected hallucinated flag")
+	}
+	if len(cmds) != 1 {
+		t.Fatalf("expected 1 command, got %d: %v", len(cmds), cmds)
+	}
+	if !strings.HasSuffix(cmds[0], "\nEOF") {
+		t.Fatalf("expected clean EOF terminator, got %q", cmds[0])
+	}
+	if !strings.Contains(cmds[0], "line<br/>kept") {
+		t.Fatalf("expected heredoc body to stay verbatim, got %q", cmds[0])
+	}
+}

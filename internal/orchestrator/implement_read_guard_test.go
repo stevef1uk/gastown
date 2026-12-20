@@ -34,6 +34,25 @@ func TestExtractImplementReadPathsFromCmd(t *testing.T) {
 	if flagged[1] != "linkshelf/internal/model/model.go" {
 		t.Fatalf("second flagged = %q", flagged[1])
 	}
+
+	// head -n <count> and tail -c <count> must skip the numeric argument, not treat it as a filename
+	counted := ExtractImplementReadPathsFromCmd(
+		"cd rig/mayor/rig && head -n 4000 linkshelf/web/templates/index.html && tail -c 200 linkshelf/web/static/app.js",
+		"linkshelf",
+	)
+	if len(counted) != 2 || counted[0] != "linkshelf/web/templates/index.html" || counted[1] != "linkshelf/web/static/app.js" {
+		t.Fatalf("counted paths = %v", counted)
+	}
+
+	// Subdirectories matching layoutRoot (e.g. cmd/taskboard/main.go under layout_root taskboard)
+	// must NOT have their leading "cmd/" stripped.
+	sameName := ExtractImplementReadPathsFromCmd(
+		"cd tasks/mayor/rig/taskboard && cat cmd/taskboard/main.go && cat tasks/mayor/rig/taskboard/cmd/taskboard/main.go",
+		"taskboard",
+	)
+	if len(sameName) != 2 || sameName[0] != "cmd/taskboard/main.go" || sameName[1] != "taskboard/cmd/taskboard/main.go" {
+		t.Fatalf("same-name subdir paths = %v", sameName)
+	}
 }
 
 func TestValidateImplementReadMissingFile_separateTestBead(t *testing.T) {
@@ -110,5 +129,62 @@ func TestEnsureTestBeadSkeletonForPath_go(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "package store") || !strings.Contains(string(data), "TestPlaceholder") {
 		t.Fatalf("skeleton = %s", data)
+	}
+}
+
+func TestValidateImplementReadMissingFile_suggestsExistingEarlierPhasePath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rig := "sample"
+	tplDir := filepath.Join(dir, rig, "mayor", "rig", "app", "web", "templates")
+	if err := os.MkdirAll(tplDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "index.html"), []byte("<h1>App</h1>\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	v := WorkflowValidation{
+		LayoutRoot:         "app",
+		ActivePhaseIDField: "phase-3-browser",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1-app", RequiredFiles: []string{"app/web/templates/index.html"}},
+			{ID: "phase-3-browser", RequiredFiles: []string{"app/playwright/app.spec.ts"}},
+			{ID: "phase-4-deploy", RequiredFiles: []string{"app/Dockerfile"}},
+		},
+	}
+
+	// Wrong path matching an already-built earlier-phase file must point to the real on-disk file,
+	// NEVER claim phase-1-app is a "later delivery phase".
+	err := ValidateImplementReadMissingFile(dir, rig, "sm-1", "app/playwright/app.spec.ts", "web/index.html", v)
+	if err == nil {
+		t.Fatal("expected error for wrong path web/index.html")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "later delivery phase") {
+		t.Fatalf("earlier phase misreported as later phase: %s", msg)
+	}
+	if !strings.Contains(msg, "app/web/templates/index.html") {
+		t.Fatalf("expected suggestion for existing on-disk path, got: %s", msg)
+	}
+
+	// Truly future phase file still reports later delivery phase (without stray paren).
+	futureErr := ValidateImplementReadMissingFile(dir, rig, "sm-1", "app/playwright/app.spec.ts", "app/Dockerfile", v)
+	if futureErr == nil || !strings.Contains(futureErr.Error(), "later delivery phase`") && !strings.Contains(futureErr.Error(), "`phase-4-deploy`") {
+		t.Fatalf("expected future phase hint, got: %v", futureErr)
+	}
+	if strings.Contains(futureErr.Error(), "`phase-4-deploy`)") {
+		t.Fatalf("stray closing paren in future phase hint: %s", futureErr.Error())
+	}
+
+	// Shell globs matching existing files on disk (e.g. cat internal/web/*.go) must be allowed.
+	webDir := filepath.Join(dir, rig, "mayor", "rig", "app", "internal", "web")
+	if err := os.MkdirAll(webDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "api.go"), []byte("package web\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateImplementReadMissingFile(dir, rig, "sm-1", "app/playwright/app.spec.ts", "internal/web/*.go", v); err != nil {
+		t.Fatalf("glob matching existing files should be allowed, got: %v", err)
 	}
 }

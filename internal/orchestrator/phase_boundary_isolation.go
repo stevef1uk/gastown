@@ -8,11 +8,39 @@ import (
 	"strings"
 )
 
+func rewindBoundaryIndex(v WorkflowValidation, activeIdx int) int {
+	rp := strings.TrimSpace(v.RewoundFromPhaseIDField)
+	if rp == "" {
+		return -1
+	}
+	for i, p := range v.DeliveryPhases {
+		if strings.TrimSpace(p.ID) == rp && i > activeIdx {
+			return i
+		}
+	}
+	return -1
+}
+
+// isRewindPreservedStaticAsset reports whether norm is a non-test, non-Go/non-Python
+// static/frontend asset (e.g. web/static/*.js, *.css, templates) that must stay on disk
+// during an earlier-phase rewind so directives like //go:embed templates/* static/* can
+// compile against already-delivered assets without being broken by phase-boundary stashing.
+func isRewindPreservedStaticAsset(norm string) bool {
+	if IsTestImplementPath(norm) || IsE2ETestPath(norm) {
+		return false
+	}
+	lower := strings.ToLower(norm)
+	return !strings.HasSuffix(lower, ".go") && !strings.HasSuffix(lower, ".py")
+}
+
 // EnsurePhaseBoundaryIsolation ensures that files belonging exclusively to future delivery
 // phases do not contaminate the active phase's worktree (e.g. future *_test.go files causing
 // phase verification commands to fail prematurely before features are implemented).
 // When future phase files are found on disk, they are moved into .gastown/phase-stash/<phaseID>/.
 // When the workflow advances to a phase, any files previously stashed for that phase are restored.
+// When rewound from a later phase (rewound_from_phase_id), already-delivered non-test static/frontend
+// assets from intermediate phases (activeIdx < i <= rewoundIdx) are kept on disk so earlier-phase
+// embedding/wiring repairs (such as //go:embed templates/* static/*) can compile cleanly.
 func EnsurePhaseBoundaryIsolation(townRoot, rig string, v WorkflowValidation) (isolated []string, restored []string, err error) {
 	if townRoot == "" || rig == "" || !v.HasPhasedDelivery() {
 		return nil, nil, nil
@@ -21,6 +49,7 @@ func EnsurePhaseBoundaryIsolation(townRoot, rig string, v WorkflowValidation) (i
 	if activeIdx < 0 {
 		return nil, nil, nil
 	}
+	rewoundIdx := rewindBoundaryIndex(v, activeIdx)
 
 	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 	stashBase := filepath.Join(rigDir, ".gastown", "phase-stash")
@@ -91,7 +120,7 @@ func EnsurePhaseBoundaryIsolation(townRoot, rig string, v WorkflowValidation) (i
 						return relErr
 					}
 					norm := NormalizeBeadPathForLayout(filepath.ToSlash(rel), v.LayoutRoot)
-					if currentAndPastFiles[norm] {
+					if currentAndPastFiles[norm] || (rewoundIdx > activeIdx && i <= rewoundIdx && isRewindPreservedStaticAsset(norm)) {
 						dest := filepath.Join(rigDir, rel)
 						if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 							return err
@@ -120,6 +149,9 @@ func EnsurePhaseBoundaryIsolation(townRoot, rig string, v WorkflowValidation) (i
 		for _, f := range futurePhase.RequiredFiles {
 			norm := NormalizeBeadPathForLayout(filepath.ToSlash(strings.TrimSpace(f)), v.LayoutRoot)
 			if norm == "" || currentAndPastFiles[norm] {
+				continue
+			}
+			if rewoundIdx > activeIdx && i <= rewoundIdx && isRewindPreservedStaticAsset(norm) {
 				continue
 			}
 			src := filepath.Join(rigDir, filepath.FromSlash(norm))

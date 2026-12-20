@@ -82,6 +82,17 @@ func TestQAExecutionGuard_RecognizesReadOnlySed(t *testing.T) {
 	}
 }
 
+func TestValidateQAReadPath_IgnoresHeredocBodyRoutes(t *testing.T) {
+	town := t.TempDir()
+	heredoc := "cat > TEST_PLAN.md <<'EOF'\n- GET /api/health, /api/ready return 200\nEOF"
+	if err := validateQAReadPath(heredoc, town); err != nil {
+		t.Fatalf("heredoc writing TEST_PLAN.md with API routes was wrongly rejected: %v", err)
+	}
+	if err := validateQAReadPath("cat /etc/passwd <<'EOF'\nhi\nEOF", town); err == nil {
+		t.Fatal("command reading /etc/passwd before heredoc must still be rejected")
+	}
+}
+
 func TestQAExecutionResult_PreservesTargetsWithAndWithoutCommands(t *testing.T) {
 	json := `{"outcome":"failure","summary":"b-web is complete; health endpoint is broken","repair_bead_ids":["b-main"],"evidence":"product/main.py GET /api/health returned 500"}`
 	for _, response := range []string{json, "CMD: bd list --status=closed\n" + json} {

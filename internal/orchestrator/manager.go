@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -381,6 +382,12 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 			return "", fmt.Errorf("verification review requires a configured %q transition", outcome)
 		}
 	}
+	// A raw LLM output truncation on a review gate is a model/transport limit,
+	// not a rejection of the upstream artifact. Keep the workflow in the review
+	// state (bounded by recordTruncationError) instead of bouncing backward to
+	// the producer or clearing review flags.
+	rawTruncationRetry := IsFailureOutcome(outcome) && isLLMTruncationSummary(summary) &&
+		state.Hooks.ReviewFailureLimit > 0 && state.Hooks.VerificationErrorLimit == 0
 	if state.Hooks.DependencyReview && rig != "" {
 		v := m.workflowValidationFor(inst, tpl)
 		var problems []string
@@ -490,7 +497,7 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 	// QA rejected TEST_PLAN.md in the test_plan_review gate: the tester must
 	// rewrite it. Clear both flags so re-entry into test_plan re-runs the
 	// tester instead of auto-completing, and plan rework stays possible.
-	if fromState == "test_plan_review" && IsFailureOutcome(outcome) && rig != "" {
+	if !rawTruncationRetry && fromState == "test_plan_review" && IsFailureOutcome(outcome) && rig != "" {
 		if err := SetTestPlanReviewed(m.townRoot, rig, false); err != nil {
 			log.Printf("[Manager] Warning: failed to clear test_plan_reviewed for %s: %v", rig, err)
 		}
@@ -502,7 +509,7 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 	// TEST_PLAN.md stale: it was written against the architecture being replaced.
 	// Clear both flags so the tester regenerates the plan from the new
 	// architecture and QA re-reviews it (restart skip stays off until then).
-	if (IsArchitectureReworkOutcome(outcome) || (fromState == "design_review" && IsFailureOutcome(outcome))) && rig != "" {
+	if !rawTruncationRetry && (IsArchitectureReworkOutcome(outcome) || (fromState == "design_review" && IsFailureOutcome(outcome))) && rig != "" {
 		if err := SetTestPlanReviewed(m.townRoot, rig, false); err != nil {
 			log.Printf("[Manager] Warning: failed to clear test_plan_reviewed for %s on architecture rework: %v", rig, err)
 		}
@@ -518,7 +525,7 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 	testerRepairPrepared := false
 	var testRepairFiles map[string]map[string]string
 	var deferredTestRepairs map[string]map[string][]string
-	if fromState == "test_review" && IsFailureOutcome(outcome) && rig != "" && state.Transitions[outcome].To == "implementation" {
+	if !rawTruncationRetry && fromState == "test_review" && IsFailureOutcome(outcome) && rig != "" && state.Transitions[outcome].To == "implementation" {
 		v := m.workflowValidationFor(inst, tpl)
 		reopened, baseline, deferred, repairErr := reopenImplementationBeadsAfterTestFailureWithBaseline(m.townRoot, rig, v, summary)
 		var gap *testReviewPlanGap
@@ -552,10 +559,18 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 			feedback = strings.TrimSpace(feedback + "\n\nOther deferred findings for this phase:\n" + deferred.Summary)
 		}
 	}
-	next, err := inst.Transition(tpl, outcome)
-	if err != nil {
-		log.Printf("[Manager] CompleteTask: transition failed from=%s outcome=%s err=%v", fromState, outcome, err)
-		return "", err
+	var next string
+	if rawTruncationRetry {
+		next = fromState
+		inst.CurrentState = fromState
+		inst.touchStateEnteredAt()
+	} else {
+		var err error
+		next, err = inst.Transition(tpl, outcome)
+		if err != nil {
+			log.Printf("[Manager] CompleteTask: transition failed from=%s outcome=%s err=%v", fromState, outcome, err)
+			return "", err
+		}
 	}
 	log.Printf("[Manager] CompleteTask: after Transition, workflow=%s fromState=%s outcome=%s next=%s inst.CurrentState=%s", workflowID, fromState, outcome, next, inst.CurrentState)
 	// Persist task variables from the completing agent (e.g., designArchWritten)
@@ -576,15 +591,36 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 	// succeeds. So before letting implementation failure fall through to planning, check for a
 	// completed-phase file gap and, if found, rewind the active phase to the earliest problematic
 	// completed phase and route the polecat back to implementation to actually write the files.
+	const maxImplementationPhaseRewinds = 3
 	implementationRewound := false
 	if fromState == "implementation" && next == "planning" && outcome != "plan_dependency_blocked" && rig != "" {
 		v := m.workflowValidationFor(inst, tpl)
-		combinedFeedback := strings.TrimSpace(summary + "\n" + feedback)
-		if repairLog, rerr := MaybeRewindToProblemPhaseForImplementation(m.townRoot, rig, v, combinedFeedback); rerr != nil && repairLog != "" {
-			log.Printf("[Manager] implementation failure recovery for %s (phase %s; returning to implementation): %s", rig, v.ActivePhaseID(), repairLog)
-			next = "implementation"
-			inst.CurrentState = next
-			inst.touchStateEnteredAt()
+		originPhase := reviewPhaseKey(v.ActivePhaseID())
+		if inst.PhaseRewinds[originPhase] < maxImplementationPhaseRewinds {
+			if repairLog, rerr := MaybeRewindToProblemPhaseForImplementation(m.townRoot, rig, v, summary, feedback); rerr != nil && repairLog != "" {
+				log.Printf("[Manager] implementation failure recovery for %s (phase %s; returning to implementation): %s", rig, v.ActivePhaseID(), repairLog)
+				if inst.PhaseRewinds == nil {
+					inst.PhaseRewinds = map[string]int{}
+				}
+				inst.PhaseRewinds[originPhase]++
+				next = "implementation"
+				inst.CurrentState = next
+				inst.touchStateEnteredAt()
+				implementationRewound = true
+				feedback = strings.TrimSpace(rerr.Error() + "\n\n" + feedback)
+				if strings.TrimSpace(summary) == "" {
+					summary = repairLog
+				} else {
+					summary = repairLog + "\n" + summary
+				}
+			}
+		} else {
+			log.Printf("[Manager] skipping implementation phase rewind for %s (phase %s reached rewind cap %d; letting review recovery handle it)", rig, originPhase, maxImplementationPhaseRewinds)
+		}
+	} else if fromState == "review_recovery" && outcome == "implementation_rework" && next == "implementation" && rig != "" {
+		v := m.workflowValidationFor(inst, tpl)
+		if repairLog, rerr := RewindForCitedEarlierPhaseProvider(m.townRoot, rig, v, summary); rerr != nil && repairLog != "" {
+			log.Printf("[Manager] review_recovery earlier-phase rewind for %s (phase %s): %s", rig, v.ActivePhaseID(), repairLog)
 			implementationRewound = true
 			feedback = strings.TrimSpace(rerr.Error() + "\n\n" + feedback)
 			if strings.TrimSpace(summary) == "" {
@@ -787,7 +823,17 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 		}
 	}
 	activePhaseID := m.workflowValidationFor(inst, tpl).ActivePhaseID()
-	reviewAction := inst.recordReviewFailure(fromState, activePhaseID, outcome, state.Hooks.ReviewFailureLimit, state.Hooks.ReviewRecoveryState)
+	if fromState == "implementation" && !IsFailureOutcome(outcome) && !IsCheckpointOutcome(outcome) {
+		delete(inst.PhaseRewinds, reviewPhaseKey(activePhaseID))
+	}
+	reviewAction := reviewFailureContinue
+	// States with a dedicated VerificationErrorLimit bound in-state
+	// verification_error retries via recordVerificationError; do not double-count
+	// those retries against ReviewFailures so the first real code/test failure
+	// still routes to implementation instead of skipping straight to recovery.
+	if !implementationRewound && !rawTruncationRetry && !(IsVerificationErrorOutcome(outcome) && state.Hooks.VerificationErrorLimit > 0) {
+		reviewAction = inst.recordReviewFailure(fromState, activePhaseID, outcome, state.Hooks.ReviewFailureLimit, state.Hooks.ReviewRecoveryState)
+	}
 	reviewRecovery := strings.TrimSpace(state.Hooks.ReviewRecoveryState)
 	recoveryPause := fromState == "review_recovery" && outcome == "pause"
 	specReviewPause := fromState == "spec_review" && outcome == "pause"
@@ -931,7 +977,7 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 				}
 			}
 			reopenText := summary // Raw command output can list every closed bead; it is not a repair instruction.
-			if inst.PendingRework != nil && inst.PendingRework.Summary != "" {
+			if _, ok := ParseQAFailureReport(summary); !ok && inst.PendingRework != nil && inst.PendingRework.Summary != "" {
 				reopenText = reopenText + "\n" + inst.PendingRework.Summary
 			}
 			if reopened, rerr := ReopenImplementationBeadsAfterQAFailure(m.townRoot, rig, v, reopenText); rerr != nil {
@@ -988,7 +1034,7 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 		inst.PendingRework = &WorkflowRework{
 			FromState:       originFromState,
 			Outcome:         outcome,
-			Summary:         truncateWorkflowText(summary, maxWorkflowReworkSummary),
+			Summary:         truncateWorkflowSummary(summary, maxWorkflowReworkSummary),
 			Feedback:        reworkFeedback,
 			AgentID:         agentID,
 			TestRepairFiles: originTestRepairFiles,
@@ -1037,8 +1083,9 @@ func (m *Manager) CompleteTask(workflowID string, outcome string, agentID, summa
 	if (fromState == "test_review" && (outcome == "success" || outcome == "plan_gap")) || (fromState == "implementation" && outcome == "plan_gap" && previousTestRepair != nil) {
 		delete(inst.DeferredTestReviews, m.workflowValidationFor(inst, tpl).ActivePhaseID())
 	}
-	inst.recordReviewProgress(m.townRoot, rig, fromState, outcome, state.Hooks)
+	inst.recordReviewProgress(m.townRoot, rig, fromState, outcome, summary, state.Hooks)
 	inst.recordVerificationError(fromState, outcome, state.Hooks.VerificationErrorLimit)
+	inst.recordTruncationError(fromState, outcome, summary)
 	log.Printf("[Manager] CompleteTask: before persist, workflow=%s next=%s inst.CurrentState=%s", workflowID, next, inst.CurrentState)
 	if err := m.persistLocked(); err != nil {
 		log.Printf("[Manager] CompleteTask: persist error for %s: %v", workflowID, err)
@@ -1086,6 +1133,8 @@ func (m *Manager) ResetWorkflow(workflowID, toState string) (string, error) {
 	inst.ReviewEscalations = nil
 	inst.ReviewRecoveryBudgetStarted = nil
 	inst.VerificationErrors = nil
+	inst.TruncationErrors = nil
+	inst.PhaseRewinds = nil
 	inst.PendingRework = nil
 	inst.touchStateEnteredAt()
 	if err := m.persistLocked(); err != nil {
@@ -1137,6 +1186,62 @@ func truncateWorkflowText(s string, max int) string {
 		return s
 	}
 	return "...(truncated)\n" + s[len(s)-max:]
+}
+
+// truncateWorkflowSummary preserves structured QAFailureReport JSON instead of
+// head-slicing raw bytes (which corrupts JSON and drops early findings' bead IDs/paths).
+func truncateWorkflowSummary(s string, max int) string {
+	trimmed := strings.TrimSpace(s)
+	report, ok := ParseQAFailureReport(trimmed)
+	if !ok {
+		return truncateWorkflowText(trimmed, max)
+	}
+	limit := maxWorkflowReworkFeedback
+	if max > limit {
+		limit = max
+	}
+	if len(trimmed) <= limit {
+		return trimmed
+	}
+	// Compact verbose evidence/summary text while preserving every finding's
+	// repair_bead_ids and paths in valid JSON.
+	trimField := func(val string, capLen int) string {
+		val = strings.TrimSpace(val)
+		if len(val) <= capLen {
+			return val
+		}
+		if capLen <= 3 {
+			return val[:capLen]
+		}
+		return strings.TrimSpace(val[:capLen-3]) + "..."
+	}
+	for _, budgets := range [][2]int{{200, 180}, {120, 100}, {80, 60}, {40, 0}} {
+		compacted := report
+		compacted.Summary = trimField(report.Summary, budgets[0])
+		compacted.Evidence = trimField(report.Evidence, budgets[1])
+		if len(report.Findings) > 0 {
+			compacted.Findings = make([]QAFinding, len(report.Findings))
+			for i, f := range report.Findings {
+				f.Summary = trimField(f.Summary, budgets[0])
+				if budgets[1] == 0 {
+					f.Evidence = ""
+				} else {
+					f.Evidence = trimField(f.Evidence, budgets[1])
+				}
+				compacted.Findings[i] = f
+			}
+		}
+		if data, err := json.Marshal(compacted); err == nil && len(data) <= limit {
+			return string(data)
+		}
+	}
+	if data, err := json.Marshal(QAFailureReport{
+		Summary:       trimField(report.Summary, 240),
+		RepairBeadIDs: qaFailureRepairBeadIDs(report),
+	}); err == nil {
+		return string(data)
+	}
+	return truncateWorkflowText(trimmed, max)
 }
 
 func (m *Manager) logWorkflowFeed(eventType, workflowID, templateID, fromState, toState, outcome, role, rig string) {

@@ -365,6 +365,9 @@ var artifactValidators = map[string]artifactValidateFn{
 		return validateQAArtifacts(r.townRoot, r.rig, outcome, r.track.hadCmdFailure, r.track.bdListClosedOK, r.track.unittestOK, r.track.qaSmokeOK, r.track.qaFilesRead, r.v)
 	},
 	"test_plan": func(r *stateRunner, _ string) error {
+		if r.task != nil && (r.task.State == "test_plan_rework" || r.task.PendingRework != nil) && !r.track.testPlanWriteOK {
+			return fmt.Errorf("test_plan rework requires updating TEST_PLAN.md in this session before reporting success")
+		}
 		return validateTestPlanArtifacts(r.townRoot, r.rig, r.track.hadCmdFailure, r.track.testPlanWriteOK, r.v)
 	},
 	"test_plan_review": func(r *stateRunner, _ string) error {

@@ -20,14 +20,16 @@ const maxResponseBodyBytes = 10 << 20 // 10 MB
 
 // Client is a simple HTTP client for OpenAI-compatible LLM APIs.
 type Client struct {
-	endpoint      string
-	model         string
-	role          string
-	client        *http.Client
-	LastModel     string            // actual model used per the last response
-	BeforeRequest func(int64) error // admission for every HTTP attempt, including retries
-	TaskHeaders   map[string]string
-	LastUsage     Usage
+	endpoint         string
+	model            string
+	role             string
+	client           *http.Client
+	MaxTokens        int               // per-client output cap; LLM_MAX_TOKENS overrides it
+	LastModel        string            // actual model used per the last response
+	LastFinishReason string            // provider finish_reason from the last response
+	BeforeRequest    func(int64) error // admission for every HTTP attempt, including retries
+	TaskHeaders      map[string]string
+	LastUsage        Usage
 }
 
 // Endpoint returns the configured chat-completions URL.
@@ -116,10 +118,16 @@ type Message struct {
 
 // CompletionResponse is an OpenAI-compatible chat completion response.
 type Usage struct {
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	Cost             float64 `json:"cost,omitempty"`
+	PromptTokens            int64                   `json:"prompt_tokens"`
+	CompletionTokens        int64                   `json:"completion_tokens"`
+	TotalTokens             int64                   `json:"total_tokens"`
+	Cost                    float64                 `json:"cost,omitempty"`
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details,omitempty"`
+}
+
+// CompletionTokensDetails reports provider-specific output token accounting.
+type CompletionTokensDetails struct {
+	ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
 }
 
 type CompletionResponse struct {
@@ -129,7 +137,19 @@ type CompletionResponse struct {
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+}
+
+// IsTruncatedFinishReason reports whether the provider stopped because the
+// output token budget was exhausted.
+func IsTruncatedFinishReason(reason string) bool {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "length", "max_tokens", "max_output_tokens":
+		return true
+	default:
+		return false
+	}
 }
 
 // Complete sends a prompt to the LLM and returns the response.
@@ -169,7 +189,7 @@ func isRetryableErr(err error) bool {
 }
 
 // doRequestWithRetries performs an LLM API request with exponential backoff retries.
-func (c *Client) doRequestWithRetries(ctx context.Context, jsonData []byte) (string, error) {
+func (c *Client) doRequestWithRetries(ctx context.Context, jsonData []byte, outputTokens int) (string, error) {
 	start := time.Now()
 	var lastErr error
 	var retryAfter time.Duration
@@ -198,7 +218,10 @@ func (c *Client) doRequestWithRetries(ctx context.Context, jsonData []byte) (str
 		if c.BeforeRequest != nil {
 			// Serialized input bytes overestimate ordinary tokenization. The
 			// output allowance is also explicitly sent to the provider below.
-			if err := c.BeforeRequest(int64(len(jsonData)) + 8192); err != nil {
+			if outputTokens <= 0 {
+				outputTokens = 8192
+			}
+			if err := c.BeforeRequest(int64(len(jsonData)) + int64(outputTokens)); err != nil {
 				return "", err
 			}
 		}
@@ -254,7 +277,11 @@ func (c *Client) doRequestWithRetries(ctx context.Context, jsonData []byte) (str
 		if c.LastModel == "" {
 			c.LastModel = c.model
 		}
-		fmt.Printf("[llm] response received: status=%d duration=%s bytes=%d model=%s prompt_tokens=%d completion_tokens=%d cost=%g workflow=%s rig=%s\n", resp.StatusCode, time.Since(start).Round(time.Millisecond), len(body), c.LastModel, result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.Cost, c.TaskHeaders["X-GasTown-Workflow"], c.TaskHeaders["X-GasTown-Rig"])
+		c.LastFinishReason = ""
+		if len(result.Choices) > 0 {
+			c.LastFinishReason = result.Choices[0].FinishReason
+		}
+		fmt.Printf("[llm] response received: status=%d duration=%s bytes=%d model=%s finish_reason=%s prompt_tokens=%d completion_tokens=%d reasoning_tokens=%d cost=%g workflow=%s rig=%s\n", resp.StatusCode, time.Since(start).Round(time.Millisecond), len(body), c.LastModel, c.LastFinishReason, result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.CompletionTokensDetails.ReasoningTokens, result.Usage.Cost, c.TaskHeaders["X-GasTown-Workflow"], c.TaskHeaders["X-GasTown-Rig"])
 
 		if len(result.Choices) == 0 {
 			lastErr = fmt.Errorf("empty completion (no choices in response): requested=%s actual=%s", c.model, c.LastModel)
@@ -271,12 +298,13 @@ func (c *Client) CompleteMessages(ctx context.Context, messages []Message) (stri
 	fmt.Printf("[llm] request start: model=%s messages=%d endpoint=%s\n", c.model, len(messages), c.endpoint)
 
 	maxTokens := 8192
+	if c.MaxTokens > 0 {
+		maxTokens = c.MaxTokens
+	}
 	if envMax := os.Getenv("LLM_MAX_TOKENS"); envMax != "" {
 		if v, err := strconv.Atoi(envMax); err == nil && v > 0 {
 			maxTokens = v
 		}
-	} else if c.role == "qa" {
-		maxTokens = 1024
 	}
 
 	reqBody := map[string]interface{}{
@@ -296,11 +324,11 @@ func (c *Client) CompleteMessages(ctx context.Context, messages []Message) (stri
 		for i, message := range messages {
 			messageSizes[i] = fmt.Sprintf("%q:%d", message.Role, len(message.Content))
 		}
-		fmt.Printf("[llm] request prepared: workflow=%s rig=%s state=%s role=%s request_bytes=%d message_count=%d message_bytes=[%s]\n",
-			c.TaskHeaders["X-GasTown-Workflow"], c.TaskHeaders["X-GasTown-Rig"], c.TaskHeaders["X-GasTown-State"], c.role, len(jsonData), len(messages), strings.Join(messageSizes, ","))
+		fmt.Printf("[llm] request prepared: workflow=%s rig=%s state=%s role=%s max_tokens=%d request_bytes=%d message_count=%d message_bytes=[%s]\n",
+			c.TaskHeaders["X-GasTown-Workflow"], c.TaskHeaders["X-GasTown-Rig"], c.TaskHeaders["X-GasTown-State"], c.role, maxTokens, len(jsonData), len(messages), strings.Join(messageSizes, ","))
 	}
 
-	return c.doRequestWithRetries(ctx, jsonData)
+	return c.doRequestWithRetries(ctx, jsonData, maxTokens)
 }
 
 func llmRetryAfter(raw string, now time.Time) time.Duration {

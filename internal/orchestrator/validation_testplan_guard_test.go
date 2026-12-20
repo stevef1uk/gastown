@@ -153,3 +153,47 @@ func TestPromptVars_ExcludesSetupOnlyFromTestValidation(t *testing.T) {
 		t.Errorf("expected completed_phase_ids 'core, setup', got %q", vars2["completed_phase_ids"])
 	}
 }
+
+func TestPriorCompletedPhaseIDs_excludesLaterStashedPhasesDuringRewind(t *testing.T) {
+	v := WorkflowValidation{
+		LayoutRoot: "taskboard",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1-core", RequiredFiles: []string{"taskboard/internal/store/store.go"}, QAVerifyCommand: "cd taskboard && go test ./internal/store"},
+			{ID: "phase-1-app", RequiredFiles: []string{"taskboard/internal/web/api.go", "taskboard/internal/store/store_test.go"}, QAVerifyCommand: "cd taskboard && go test ./..."},
+			{ID: "phase-2-kanban", RequiredFiles: []string{"taskboard/internal/web/ui_content_test.go"}, QAVerifyCommand: "cd taskboard && go test ./..."},
+			{ID: "phase-3-browser", RequiredFiles: []string{"taskboard/playwright/taskboard.spec.ts"}, QAVerifyCommand: "cd taskboard && npx playwright test"},
+		},
+		ActivePhaseIDField:      "phase-1-core",
+		RewoundFromPhaseIDField: "phase-3-browser",
+		CompletedPhaseIDsField:  []string{"phase-1-core", "phase-1-app", "phase-2-kanban"},
+	}
+
+	if prior := v.PriorCompletedPhaseIDs(); len(prior) != 0 {
+		t.Fatalf("expected no prior completed phases when rewound to index 0, got %v", prior)
+	}
+	reqFiles := v.RequiredFilesForCompletedAndActive()
+	if len(reqFiles) != 1 || reqFiles[0] != "taskboard/internal/store/store.go" {
+		t.Fatalf("expected only phase-1-core files in RequiredFilesForCompletedAndActive during rewind, got %v", reqFiles)
+	}
+	scope := testPlanPhaseScope(v)
+	if !scope["phase-1-core"] || scope["phase-1-app"] || scope["phase-2-kanban"] {
+		t.Fatalf("expected only phase-1-core in testPlanPhaseScope during rewind, got %v", scope)
+	}
+	vars := v.PromptVars()
+	if vars["completed_phase_ids"] != "none" {
+		t.Fatalf("expected completed_phase_ids='none' during index-0 rewind, got %q", vars["completed_phase_ids"])
+	}
+	if vars["test_validation_phase_ids"] != "phase-1-core" {
+		t.Fatalf("expected test_validation_phase_ids='phase-1-core', got %q", vars["test_validation_phase_ids"])
+	}
+	if !strings.Contains(vars["out_of_scope_phase_ids"], "phase-1-app") || !strings.Contains(vars["out_of_scope_phase_ids"], "phase-2-kanban") {
+		t.Fatalf("expected stashed later phases in out_of_scope_phase_ids, got %q", vars["out_of_scope_phase_ids"])
+	}
+
+	// Rewound to phase-1-app: phase-1-core IS prior, phase-2-kanban is still stashed/out-of-scope.
+	v.ActivePhaseIDField = "phase-1-app"
+	priorApp := v.PriorCompletedPhaseIDs()
+	if len(priorApp) != 1 || priorApp[0] != "phase-1-core" {
+		t.Fatalf("expected only phase-1-core prior to phase-1-app, got %v", priorApp)
+	}
+}

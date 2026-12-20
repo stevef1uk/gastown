@@ -13,6 +13,9 @@ import (
 var goDiagFileRE = regexp.MustCompile(`(?m)(?:^|\s|\])([a-zA-Z0-9_./-]+\.go):\d+`)
 
 func goToolOutputLooksFailed(cmd, output string) bool {
+	if orchestrator.IsQAAgentShellError(output) {
+		return false
+	}
 	lower := strings.ToLower(cmd + "\n" + output)
 	if !strings.Contains(lower, "go mod") && !strings.Contains(lower, "go build") &&
 		!strings.Contains(lower, "go test") && !strings.Contains(lower, "go run") &&

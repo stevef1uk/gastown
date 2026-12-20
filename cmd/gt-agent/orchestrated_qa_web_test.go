@@ -283,6 +283,48 @@ func TestValidateWebInteractiveUI_skipsNonInteractiveDocs(t *testing.T) {
 	}
 }
 
+func TestValidateWebInteractiveUI_defersClientBehaviorWhenJSInFuturePhase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rig := "mockrig"
+	writeLinkshelfWebFixture(t, dir, rig, `<!DOCTYPE html>
+<html><body><form action="/api/items" method="post"><input name="title"><button type="submit">Add</button></form></body></html>
+`)
+	rigDir := filepath.Join(dir, rig, "mayor", "rig")
+	_ = os.Remove(filepath.Join(rigDir, "linkshelf", "web", "app.js"))
+
+	v := orchestrator.WorkflowValidation{
+		LayoutRoot:         "linkshelf",
+		ActivePhaseIDField: "phase-1-app",
+		DeliveryPhases: []orchestrator.DeliveryPhase{
+			{ID: "phase-1-app", RequiredFiles: []string{"linkshelf/web/index.html"}},
+			{ID: "phase-2-ui", RequiredFiles: []string{"linkshelf/web/app.js"}},
+		},
+	}
+	v.RequiredFiles = v.UnionRequiredFiles()
+
+	if err := validateWebInteractiveUI(dir, rig, v); err != nil {
+		t.Fatalf("expected HTML shell with future JS phase to pass without inline script: %v", err)
+	}
+	// Once phase-2-ui activates and ships app.js, static JS with no behavior must still fail.
+	v.ActivePhaseIDField = "phase-2-ui"
+	if err := os.WriteFile(filepath.Join(rigDir, "linkshelf", "web", "app.js"), []byte("// empty stub\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWebInteractiveUI(dir, rig, v); err == nil || !strings.Contains(err.Error(), "client-side behavior") {
+		t.Fatalf("expected phase-2-ui stub JS to fail client-side behavior check, got: %v", err)
+	}
+	// Once phase-2-ui adds client-side event behavior (without duplicating HTML tags
+	// inside JS), controls from earlier-phase index.html + behavior from phase-2-ui
+	// app.js must together satisfy validateWebInteractiveUI.
+	if err := os.WriteFile(filepath.Join(rigDir, "linkshelf", "web", "app.js"), []byte("document.addEventListener('DOMContentLoaded', () => fetch('/api/items'));\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWebInteractiveUI(dir, rig, v); err != nil {
+		t.Fatalf("expected earlier-phase HTML controls + active-phase JS behavior to pass: %v", err)
+	}
+}
+
 func TestRequiresQARuntimeSmoke_webAndServer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

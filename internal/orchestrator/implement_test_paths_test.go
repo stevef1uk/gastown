@@ -74,3 +74,34 @@ func TestGoCompileVerifyCommandForBead_runsPackageTests(t *testing.T) {
 		t.Fatalf("test bead got %q", gotTest)
 	}
 }
+
+func TestAllowedCorrelatedPackageImplementWrite_SameGoPackageEarlierPhase(t *testing.T) {
+	t.Parallel()
+	v := WorkflowValidation{
+		LayoutRoot:         "app",
+		TestRunner:         "go",
+		ActivePhaseIDField: "phase-2",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1", RequiredFiles: []string{"app/internal/config/config.go", "app/internal/store/store.go", "app/internal/store/sqlite.go"}},
+			{ID: "phase-2", RequiredFiles: []string{"app/internal/store/postgres.go", "app/internal/web/api.go"}},
+			{ID: "phase-3", RequiredFiles: []string{"app/internal/store/cache.go"}},
+		},
+	}
+	v.RequiredFiles = v.UnionRequiredFiles()
+
+	// Extending earlier-phase files in the same Go package is allowed.
+	if !AllowedCorrelatedPackageImplementWrite("app/internal/store/postgres.go", "app/internal/store/store.go", v) {
+		t.Fatal("expected same-package earlier-phase interface file store.go to be writable from postgres.go")
+	}
+	if !AllowedCorrelatedPackageImplementWrite("app/internal/store/postgres.go", "app/internal/store/sqlite.go", v) {
+		t.Fatal("expected same-package earlier-phase sibling sqlite.go to be writable from postgres.go")
+	}
+	// Future-phase file in the same package must still be rejected.
+	if AllowedCorrelatedPackageImplementWrite("app/internal/store/postgres.go", "app/internal/store/cache.go", v) {
+		t.Fatal("expected future-phase file cache.go to remain blocked")
+	}
+	// Earlier-phase file in a different package must remain rejected.
+	if AllowedCorrelatedPackageImplementWrite("app/internal/web/api.go", "app/internal/config/config.go", v) {
+		t.Fatal("expected different-package earlier-phase file config.go to remain blocked")
+	}
+}

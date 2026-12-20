@@ -77,3 +77,15 @@ func TestParseWebStaticMapping_singleColumnTable(t *testing.T) {
 		t.Fatalf("StaticURLPrefix = %q want /static", m.StaticURLPrefix)
 	}
 }
+
+func TestWebDiskPathsForURLRef_nestedStaticSubdir(t *testing.T) {
+	t.Parallel()
+	m := WebStaticMapping{StaticURLPrefix: "/static"}
+	webRoot := "/rig/taskboard/web"
+	got := m.WebDiskPathsForURLRef(webRoot, "taskboard/web/templates/index.html", "/static/css/tokens.css")
+	want0 := filepath.Join(webRoot, "css", "tokens.css")
+	want1 := filepath.Join(webRoot, "static", "css", "tokens.css")
+	if len(got) != 2 || got[0] != want0 || got[1] != want1 {
+		t.Fatalf("got %v want [%q %q]", got, want0, want1)
+	}
+}

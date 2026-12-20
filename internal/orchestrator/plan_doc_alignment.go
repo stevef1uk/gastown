@@ -353,7 +353,7 @@ func checkDocLayoutPathPrefix(docName, doc string, v WorkflowValidation) []strin
 		return nil
 	}
 	var issues []string
-	for _, p := range extractDocImplementPaths(doc, layout) {
+	for _, p := range extractDocImplementPaths(stripLayoutRootCDShellLines(doc, layout), layout) {
 		if !needsLayoutPathPrefix(p, layout) {
 			continue
 		}
@@ -361,6 +361,27 @@ func checkDocLayoutPathPrefix(docName, doc string, v WorkflowValidation) []strin
 		issues = append(issues, fmt.Sprintf("%s references %q; use %q to match workflow required_files under layout_root", docName, p, want))
 	}
 	return dedupeStrings(issues)
+}
+
+// stripLayoutRootCDShellLines drops lines that already cd into layout_root
+// (e.g. "- Verify: `cd taskboard && node --check web/static/app.js`"), where
+// module-relative paths after `&&` are intentional and valid.
+func stripLayoutRootCDShellLines(doc, layout string) string {
+	layout = strings.Trim(filepath.ToSlash(strings.TrimSpace(layout)), "/")
+	if layout == "" || layout == "." {
+		return doc
+	}
+	needleA := "cd " + layout + " &&"
+	needleB := "cd ./" + layout + " &&"
+	lines := strings.Split(doc, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.Contains(line, needleA) || strings.Contains(line, needleB) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
 }
 
 // checkArchitectureLayoutRootPlaceholder rejects architecture docs that echo the

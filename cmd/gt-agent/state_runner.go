@@ -80,8 +80,11 @@ func (r *stateRunner) qaReworkWriteScope() *orchestrator.ImplementWriteScope {
 		return nil
 	}
 	pr := r.task.PendingRework
-	sc := orchestrator.QAReworkWriteScopeFromTransition(r.townRoot, r.rig, pr.FromState, r.task.State,
-		orchestrator.CombineQAReworkText(pr.Summary, pr.Feedback))
+	reworkText := pr.Summary
+	if _, ok := orchestrator.ParseQAFailureReport(pr.Summary); !ok {
+		reworkText = orchestrator.CombineQAReworkText(pr.Summary, pr.Feedback)
+	}
+	sc := orchestrator.QAReworkWriteScopeFromTransition(r.townRoot, r.rig, pr.FromState, r.task.State, reworkText)
 	if !sc.QAReworkFromQAReview {
 		return nil
 	}
@@ -241,6 +244,16 @@ func (r *stateRunner) implementationArtifactFailureExtra(err error) string {
 func (r *stateRunner) hasQAPendingRework() bool {
 	return r.task != nil && r.task.PendingRework != nil &&
 		(r.task.PendingRework.FromState == "qa_review" || r.task.PendingRework.FromState == "test_review")
+}
+
+func (r *stateRunner) truncationNudge() string {
+	if nudge := orchestrator.SubstituteVars(strings.TrimSpace(r.hooks.TruncationNudge), r.promptVars); nudge != "" {
+		return nudge
+	}
+	if r.task != nil && r.task.State == "implementation" {
+		return "Your previous reply hit the output token limit and was cut off. Do NOT rewrite the whole file with WRITE: and do NOT narrate reasoning. Emit ONE small targeted EDIT: block (1-2 functions or methods, under 60 lines) in this turn, then apply remaining edits in follow-up turns."
+	}
+	return "Your previous reply hit the model output token limit and was cut off. Keep the next reply smaller: do not narrate reasoning, split large files across turns, and finish with a complete JSON outcome."
 }
 
 func (r *stateRunner) emptyResponseNudge() string {
@@ -806,19 +819,47 @@ func isExit143(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == 143
 }
 
-// commitDoltAfterClose runs `bd dolt commit` after a successful bd close to ensure
-// the Dolt SQL server sees the change (BD_DOLT_AUTO_COMMIT=off in polecat/daemon env).
-// This extracts the BEADS_DIR/cd prefix from the original close command so the commit
-// targets the same Dolt database.
-func (r *stateRunner) commitDoltAfterClose(cmd, workDir, sessionName string, cmdEnv []string) {
-	// Extract the prefix (BEADS_DIR export + cd) from the close command.
+// buildDoltCommitAfterCloseCmd builds a `bd dolt commit` command using ONLY the
+// directory/env setup (`cd`, `export`) that preceded `bd close` in cmd.
+// Non-setup commands before `bd close` (e.g. `bd update <id> --status=in_progress`)
+// MUST NOT be re-executed, or they silently reopen the bead that was just closed.
+func buildDoltCommitAfterCloseCmd(cmd string) string {
 	lower := strings.ToLower(cmd)
 	idx := strings.Index(lower, "bd close")
 	if idx < 0 {
+		return ""
+	}
+	rawPrefix := cmd[:idx]
+	// Split on && and ; to keep only harmless env/dir setup segments.
+	var setup []string
+	for _, semiPart := range strings.Split(rawPrefix, ";") {
+		for _, seg := range strings.Split(semiPart, "&&") {
+			s := strings.TrimSpace(seg)
+			if s == "" {
+				continue
+			}
+			sl := strings.ToLower(s)
+			if strings.HasPrefix(sl, "cd ") || sl == "cd" || strings.HasPrefix(sl, "export ") {
+				setup = append(setup, s)
+			}
+		}
+	}
+	const commit = `bd dolt commit -m "auto-commit after bd close"`
+	if len(setup) == 0 {
+		return commit
+	}
+	return strings.Join(setup, " && ") + " && " + commit
+}
+
+// commitDoltAfterClose runs `bd dolt commit` after a successful bd close to ensure
+// the Dolt SQL server sees the change (BD_DOLT_AUTO_COMMIT=off in polecat/daemon env).
+// This extracts ONLY the BEADS_DIR export / cd setup from the original close command
+// so the commit targets the same Dolt database without re-running prior bd/test commands.
+func (r *stateRunner) commitDoltAfterClose(cmd, workDir, sessionName string, cmdEnv []string) {
+	commitCmd := buildDoltCommitAfterCloseCmd(cmd)
+	if commitCmd == "" {
 		return
 	}
-	prefix := strings.TrimSpace(cmd[:idx])
-	commitCmd := prefix + " bd dolt commit -m \"auto-commit after bd close\""
 	out, err := r.runShellCommand(commitCmd, workDir, sessionName, cmdEnv)
 	if err != nil {
 		// "nothing to commit" is fine — the close might already be committed.

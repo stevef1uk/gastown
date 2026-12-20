@@ -772,3 +772,61 @@ func TestWorkflowPhaseShipsAutomatedTests_BuildOnlyCoreDeferredToTestPhase(t *te
 		t.Fatalf("python workflow phase split wrong: test_plan=%q setup_only=%q", pyVars["test_plan_phase_ids"], pyVars["setup_only_phase_ids"])
 	}
 }
+
+func TestWorkflowPhaseShipsAutomatedTests_NoTestFilesWithTestRunnerGate(t *testing.T) {
+	// Foundation Go phase has zero declared test files and runs `go test` as a
+	// compile/smoke gate, while later phases explicitly declare the Go test files
+	// in required_files. The foundation phase must not require a TEST_PLAN.md row.
+	wf := WorkflowValidation{
+		LayoutRoot: "app",
+		DeliveryPhases: []DeliveryPhase{
+			{
+				ID:              "phase-1-core",
+				RequiredFiles:   []string{"app/go.mod", "app/internal/config/config.go", "app/internal/store/sqlite.go"},
+				QAVerifyCommand: "cd app && go mod verify && go test ./internal/config ./internal/store",
+			},
+			{
+				ID:              "phase-1-app",
+				RequiredFiles:   []string{"app/internal/store/store_test.go", "app/internal/web/api.go", "app/internal/web/api_test.go"},
+				QAVerifyCommand: "cd app && go test ./...",
+			},
+			{
+				ID:              "phase-2-browser",
+				RequiredFiles:   []string{"app/playwright/app.spec.ts"},
+				QAVerifyCommand: "cd app && npx playwright test",
+			},
+		},
+	}
+	vars := wf.PromptVars()
+	if vars["test_plan_phase_ids"] != "phase-1-app, phase-2-browser" || vars["setup_only_phase_ids"] != "phase-1-core" {
+		t.Fatalf("explicit-test-phase split wrong: test_plan=%q setup_only=%q", vars["test_plan_phase_ids"], vars["setup_only_phase_ids"])
+	}
+	if err := ValidateTestPlanPaths(wf, []TestPlanBlock{{ReqID: "phase-1-core", Phase: "phase-1-core", TestFile: "app/internal/config/config_test.go"}}); err != nil {
+		t.Fatalf("expected optional companion test in no-declared-test phase to remain valid: %v", err)
+	}
+	if err := ValidateTestPlanPaths(wf, []TestPlanBlock{{ReqID: "phase-1-core", Phase: "phase-1-core", TestFile: "app/internal/config/config.go"}}); err == nil || !strings.Contains(err.Error(), "omit this row") {
+		t.Fatalf("expected non-test path in no-declared-test phase to instruct omission, got: %v", err)
+	}
+
+	// Conversely, a Go phase with `go test` whose only other declared test file is
+	// a Playwright E2E spec (different ecosystem) still ships companion Go tests.
+	mixedWF := WorkflowValidation{
+		LayoutRoot: "app",
+		DeliveryPhases: []DeliveryPhase{
+			{
+				ID:              "backend",
+				RequiredFiles:   []string{"app/go.mod", "app/main.go"},
+				QAVerifyCommand: "cd app && go test ./...",
+			},
+			{
+				ID:              "browser",
+				RequiredFiles:   []string{"app/playwright/app.spec.ts"},
+				QAVerifyCommand: "cd app && npx playwright test",
+			},
+		},
+	}
+	mixedVars := mixedWF.PromptVars()
+	if mixedVars["test_plan_phase_ids"] != "backend, browser" {
+		t.Fatalf("cross-ecosystem split wrong: test_plan=%q setup_only=%q", mixedVars["test_plan_phase_ids"], mixedVars["setup_only_phase_ids"])
+	}
+}

@@ -31,6 +31,7 @@ const (
 	maxOrchestratedQACmdTurns       = 8
 	maxOrchestratedRetryFeedback    = 6000 // chars persisted for next fetch_task attempt
 	maxRepeatedCompletionRejections = 2
+	maxTruncatedResponseRetries     = 2
 )
 
 var jsonBlockRE = regexp.MustCompile("(?s)```(?:json)?\\s*([\\s\\S]*?)```")
@@ -38,15 +39,16 @@ var shellCommandOperatorRE = regexp.MustCompile(`&&|\|\||[;|&]`)
 var nodeToolchainSegmentRE = regexp.MustCompile(`^(?:npm|node|yarn|pnpm|npx)(?:\s|$)`)
 
 type orchestratedTaskResult struct {
-	RepairBeadIDs []string                      `json:"repair_bead_ids,omitempty"`
-	Evidence      string                        `json:"evidence,omitempty"`
-	Findings      []orchestrator.QAFinding      `json:"findings,omitempty"`
-	Dependency    *orchestrator.DependencyBlock `json:"dependency,omitempty"`
-	Outcome       string                        `json:"outcome"`
-	Summary       string                        `json:"summary"`
-	Learning      string                        `json:"learning,omitempty"`
-	Learnings     []string                      `json:"learnings,omitempty"`
-	CommandsRun   []string                      `json:"commands_run"`
+	RepairBeadIDs []string                 `json:"repair_bead_ids,omitempty"`
+	Consumer      string                   `json:"consumer,omitempty"`
+	Evidence      string                   `json:"evidence,omitempty"`
+	Findings      []orchestrator.QAFinding `json:"findings,omitempty"`
+	Dependency    json.RawMessage          `json:"dependency,omitempty"`
+	Outcome       string                   `json:"outcome"`
+	Summary       string                   `json:"summary"`
+	Learning      string                   `json:"learning,omitempty"`
+	Learnings     []string                 `json:"learnings,omitempty"`
+	CommandsRun   []string                 `json:"commands_run"`
 }
 
 func orchestratorPollInterval() time.Duration {
@@ -124,6 +126,10 @@ func runOrchestrated(ctx context.Context, client *llm.Client, townRoot, role, ri
 			state.LastActivity = time.Now()
 			_ = saveState(stateFile, state)
 			continue
+		}
+		if ctx.Err() != nil {
+			orchestratedPrintf("[gt-agent] shutdown requested (%v) — exiting without submitting task outcome\n", ctx.Err())
+			return ctx.Err()
 		}
 		if runErr != nil {
 			orchestratedFprintfStderr("[gt-agent] task execution: %v\n", runErr)
@@ -361,14 +367,30 @@ func executeOrchestratedTask(ctx context.Context, client *llm.Client, townRoot, 
 	}
 
 	previousAdmission, previousHeaders := client.BeforeRequest, client.TaskHeaders
-	defer func() { client.BeforeRequest, client.TaskHeaders = previousAdmission, previousHeaders }()
+	previousMaxTokens := client.MaxTokens
+	if runner.hooks.MaxTokens > 0 {
+		client.MaxTokens = runner.hooks.MaxTokens
+	}
+	defer func() {
+		client.BeforeRequest, client.TaskHeaders = previousAdmission, previousHeaders
+		client.MaxTokens = previousMaxTokens
+	}()
 	client.BeforeRequest = func(tokens int64) error {
 		if err := orchestrator.CheckWorkflowDollarBudget(townRoot, rig, task.WorkflowID); err != nil {
 			orchestratedPrintf("[gt-agent] workflow LLM dollar budget denied: %v\n", err)
 			return err
 		}
 		available, err := orchestrator.ReserveWorkflowLLMRequestWithAvailable(townRoot, rig, task.WorkflowID, tokens)
-		requestBytes := tokens - 8192
+		outputAllowance := int64(8192)
+		if client.MaxTokens > 0 {
+			outputAllowance = int64(client.MaxTokens)
+		}
+		if envMax := os.Getenv("LLM_MAX_TOKENS"); envMax != "" {
+			if v, parseErr := strconv.Atoi(envMax); parseErr == nil && v > 0 {
+				outputAllowance = int64(v)
+			}
+		}
+		requestBytes := tokens - outputAllowance
 		if requestBytes < 0 {
 			requestBytes = 0
 		}
@@ -404,6 +426,7 @@ func executeOrchestratedTask(ctx context.Context, client *llm.Client, townRoot, 
 	}
 	var qaCmdsRan bool
 	consecutiveEmptyResponses := 0
+	consecutiveTruncatedResponses := 0
 	for turn := 1; turn <= maxTurns; turn++ {
 		if rig != "" && orchestrator.IsRigWorkflowPaused(townRoot, rig) {
 			return "failure", "workflow paused", lastAttemptFeedback.String(), orchestrator.ErrWorkflowPaused
@@ -428,7 +451,24 @@ func executeOrchestratedTask(ctx context.Context, client *llm.Client, townRoot, 
 		if llmErr != nil {
 			return "fail", "", lastAttemptFeedback.String(), llmErr
 		}
-		orchestratedPrintf("[gt-agent] LLM response (turn %d) [model=%s]:\n%s\n", turn, client.LastModel, response)
+		orchestratedPrintf("[gt-agent] LLM response (turn %d) [model=%s finish_reason=%s]:\n%s\n", turn, client.LastModel, client.LastFinishReason, response)
+		if llm.IsTruncatedFinishReason(client.LastFinishReason) {
+			consecutiveTruncatedResponses++
+			orchestratedPrintf("[gt-agent] LLM response truncated (finish_reason=%s, attempt %d/%d)\n", client.LastFinishReason, consecutiveTruncatedResponses, maxTruncatedResponseRetries)
+			if consecutiveTruncatedResponses >= maxTruncatedResponseRetries || turn == maxTurns {
+				summary := fmt.Sprintf("LLM response truncated at token limit (finish_reason=%s, model=%s); reduce the response size or raise max_tokens", client.LastFinishReason, client.LastModel)
+				return "fail", summary, lastAttemptFeedback.String(), fmt.Errorf("LLM response truncated at token limit")
+			}
+			msg := runner.truncationNudge()
+			recordAttemptFeedback(msg + "\n")
+			if len(messages) > 0 && messages[len(messages)-1].Role == "user" {
+				messages[len(messages)-1].Content += "\n\n" + msg
+			} else {
+				messages = append(messages, llm.Message{Role: "user", Content: msg})
+			}
+			continue
+		}
+		consecutiveTruncatedResponses = 0
 		if strings.TrimSpace(response) == "" {
 			consecutiveEmptyResponses++
 			if consecutiveEmptyResponses >= 3 {
@@ -716,6 +756,12 @@ func executeOrchestratedTask(ctx context.Context, client *llm.Client, townRoot, 
 			}
 			if msg, reject := runner.rejectQAVerifyPassedButOutputNoise(o, s); reject {
 				orchestratedPrintf("[gt-agent] rejecting QA failure — verify passed (exit 0), output noise only\n")
+				recordAttemptFeedback(msg + "\n")
+				messages = append(messages, llm.Message{Role: "user", Content: msg})
+				continue
+			}
+			if msg, reject := runner.rejectTestPlanContradictorySuccess(o, s); reject {
+				orchestratedPrintf("[gt-agent] rejecting contradictory test_plan success JSON\n")
 				recordAttemptFeedback(msg + "\n")
 				messages = append(messages, llm.Message{Role: "user", Content: msg})
 				continue
@@ -3419,7 +3465,14 @@ func validateQAReadPath(cmd, townRoot string) error {
 	if townRoot == "" || townRoot == "." || townRoot == "/" {
 		return nil
 	}
-	tokens := strings.Fields(cmd)
+	// Strip heredoc body before scanning tokens so document prose (such as API
+	// routes like /api/health inside `cat > TEST_PLAN.md <<'EOF' ... EOF`) is
+	// never mistaken for shell file-read arguments outside the project tree.
+	header := cmd
+	if idx := strings.Index(header, "<<"); idx >= 0 {
+		header = header[:idx]
+	}
+	tokens := strings.Fields(header)
 	for _, tok := range tokens {
 		if !strings.HasPrefix(tok, "/") {
 			continue
@@ -3708,7 +3761,7 @@ func validateTestPlanArtifacts(townRoot, rig string, hadCmdFailure, testPlanWrit
 		}
 		var missing []string
 		for _, p := range v.DeliveryPhases {
-			if v.PhaseShipsAutomatedTests(p) && !phaseCovered[p.ID] {
+			if v.PhaseRequiresTestPlanBlock(p) && !phaseCovered[p.ID] {
 				missing = append(missing, p.ID)
 			}
 		}
@@ -3988,7 +4041,7 @@ func phaseIDsForTestValidation(v orchestrator.WorkflowValidation) []string {
 	if id := v.ActivePhaseID(); id != "" {
 		addIfTestCarrying(id)
 	}
-	for _, id := range v.CompletedPhaseIDs() {
+	for _, id := range v.PriorCompletedPhaseIDs() {
 		addIfTestCarrying(id)
 	}
 	return ids
@@ -4247,11 +4300,50 @@ var webControlRE = regexp.MustCompile(`(?i)<\s*(button|input|select|textarea|for
 
 var webBehaviorRE = regexp.MustCompile(`(?i)\.addEventListener\s*\(|\baddEventListener\s*\(|\bon(?:click|change|submit|input)\s*=|\bfetch\s*\(|\bXMLHttpRequest\b|\bEventSource\b|\buseState\s*\(|\buseEffect\s*\(|\buseReducer\s*\(|\bgetElementById\s*\(|\bquerySelector(?:All)?\s*\(`)
 
+func isClientScriptArtifact(rel string) bool {
+	if isWebTestOrConfigArtifact(rel) {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(filepath.ToSlash(strings.TrimSpace(rel)))) {
+	case ".js", ".jsx", ".ts", ".tsx":
+		return true
+	default:
+		return false
+	}
+}
+
+// clientBehaviorDeferredToFuturePhase reports whether a phased workflow ships
+// only HTML shells in the active+completed phases while scheduling client-side
+// JS/TS files in later delivery phases. In that case QA must not fail an early
+// HTML shell for lacking client-side JS event/fetch behavior yet.
+func clientBehaviorDeferredToFuturePhase(v orchestrator.WorkflowValidation) bool {
+	if !v.HasPhasedDelivery() {
+		return false
+	}
+	activeIdx := v.ActivePhaseIndex()
+	if activeIdx < 0 || activeIdx >= len(v.DeliveryPhases)-1 {
+		return false
+	}
+	for _, rel := range v.PhasedActiveAndPastRequiredFiles() {
+		if isClientScriptArtifact(rel) {
+			return false
+		}
+	}
+	for i := activeIdx + 1; i < len(v.DeliveryPhases); i++ {
+		for _, rel := range v.DeliveryPhases[i].RequiredFiles {
+			if isClientScriptArtifact(rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateWebInteractiveUI(townRoot, rig string, v orchestrator.WorkflowValidation) error {
 	rigDir := rigMayorRigDir(townRoot, rig)
 	var sourceFiles []string
 	var combined strings.Builder
-	for _, rel := range v.RequiredFilesForSmokeScope() {
+	for _, rel := range v.PhasedActiveAndPastRequiredFiles() {
 		rel = filepath.ToSlash(strings.TrimSpace(rel))
 		if isWebTestOrConfigArtifact(rel) {
 			continue
@@ -4274,7 +4366,8 @@ func validateWebInteractiveUI(townRoot, rig string, v orchestrator.WorkflowValid
 	}
 	text := combined.String()
 	hasControls := webControlRE.MatchString(text)
-	hasBehavior := webBehaviorRE.MatchString(text)
+	behaviorDeferred := clientBehaviorDeferredToFuturePhase(v)
+	hasBehavior := behaviorDeferred || webBehaviorRE.MatchString(text)
 	if !hasControls || !hasBehavior {
 		for _, rel := range sourceFiles {
 			if ext := strings.ToLower(filepath.Ext(rel)); ext == ".html" || ext == ".htm" {
@@ -4475,24 +4568,23 @@ func skipLocalHTMLRef(ref string) bool {
 }
 
 func webRefExists(webRoot, htmlRel, ref string, m orchestrator.WebStaticMapping) bool {
-	path := webRefPath(webRoot, htmlRel, ref, m)
-	if path == "" {
-		return false
+	for _, path := range m.WebDiskPathsForURLRef(webRoot, htmlRel, ref) {
+		info, err := os.Stat(path)
+		if err == nil && !info.IsDir() {
+			return true
+		}
 	}
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
+	return false
 }
 
 func webPageRefExists(webRoot, htmlRel, ref string, m orchestrator.WebStaticMapping) bool {
-	path := webRefPath(webRoot, htmlRel, ref, m)
-	if path == "" {
-		return false
-	}
-	candidates := []string{path, path + ".html", filepath.Join(path, "index.html")}
-	for _, candidate := range candidates {
-		info, err := os.Stat(candidate)
-		if err == nil && !info.IsDir() {
-			return true
+	for _, path := range m.WebDiskPathsForURLRef(webRoot, htmlRel, ref) {
+		candidates := []string{path, path + ".html", filepath.Join(path, "index.html")}
+		for _, candidate := range candidates {
+			info, err := os.Stat(candidate)
+			if err == nil && !info.IsDir() {
+				return true
+			}
 		}
 	}
 	return false
@@ -4882,12 +4974,27 @@ func parseOrchestratedJSON(response string) (outcome, summary string, ok bool) {
 	if !found {
 		return "", "", false
 	}
-	if last.Outcome == "dependency_blocked" && last.Dependency != nil {
-		report, err := json.Marshal(last.Dependency)
-		if err != nil {
-			return "", "", false
+	if last.Outcome == "dependency_blocked" {
+		var block orchestrator.DependencyBlock
+		if len(last.Dependency) > 0 {
+			if err := json.Unmarshal(last.Dependency, &block); err != nil {
+				var depPath string
+				if err2 := json.Unmarshal(last.Dependency, &depPath); err2 == nil {
+					block = orchestrator.DependencyBlock{
+						Consumer:   last.Consumer,
+						Dependency: depPath,
+						Evidence:   last.Evidence,
+					}
+				}
+			}
 		}
-		return last.Outcome, string(report), true
+		if block.Consumer != "" || block.Dependency != "" || block.Evidence != "" {
+			report, err := json.Marshal(block)
+			if err != nil {
+				return "", "", false
+			}
+			return last.Outcome, string(report), true
+		}
 	}
 	if orchestrator.IsFailureOutcome(last.Outcome) && (len(last.RepairBeadIDs) > 0 || last.Evidence != "" || len(last.Findings) > 0) {
 		report, err := json.Marshal(orchestrator.QAFailureReport{Summary: last.Summary, RepairBeadIDs: last.RepairBeadIDs, Evidence: last.Evidence, Findings: last.Findings})
@@ -5068,9 +5175,18 @@ func normalizeOrchestratedOutcome(outcome string, allowed []string) string {
 	return ""
 }
 
+func activePhaseUsesDockerVerify(v orchestrator.WorkflowValidation) bool {
+	activeQA := strings.ToLower(strings.TrimSpace(v.ActivePhaseQAVerifyCommand()))
+	if activeQA != "" {
+		return strings.Contains(activeQA, "docker") || orchestrator.WorkflowUsesDockerCompose(v)
+	}
+	return strings.Contains(strings.ToLower(strings.TrimSpace(v.QAVerifyCommand)), "docker") ||
+		orchestrator.WorkflowUsesDockerCompose(v)
+}
+
 func validateNodeImplementationCommand(cmd string, v orchestrator.WorkflowValidation) error {
 	lower := strings.ToLower(cmd)
-	if orchestrator.WorkflowUsesDocker(v) && strings.Contains(lower, "playwright install") {
+	if activePhaseUsesDockerVerify(v) && strings.Contains(lower, "playwright install") {
 		return fmt.Errorf("do not install Playwright browsers or system dependencies on the host for a Docker workflow — the Playwright image supplies them; run the configured Docker Compose verify command instead")
 	}
 	if orchestrator.WorkflowUsesNodeJS(v) || commandIsDeclaredNodeVerify(cmd, v) || isAllowedNodeSyntaxCheck(lower, v) {

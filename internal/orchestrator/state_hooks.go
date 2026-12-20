@@ -19,6 +19,12 @@ type StateHooks struct {
 	DependencyReview   bool `yaml:"dependency_review,omitempty" json:"dependency_review,omitempty"`
 	ExecutionBatchSize int  `yaml:"execution_batch_size,omitempty" json:"execution_batch_size,omitempty"`
 	MaxCmdTurns        int  `yaml:"max_cmd_turns,omitempty" json:"max_cmd_turns,omitempty"`
+	// MaxTokens overrides the LLM output token budget for this state. The
+	// LLM_MAX_TOKENS environment variable still takes precedence.
+	MaxTokens int `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty"`
+	// TruncationNudge replaces the default guidance after the provider stops
+	// because the output token budget was exhausted.
+	TruncationNudge string `yaml:"truncation_nudge,omitempty" json:"truncation_nudge,omitempty"`
 	// Bound repeated rejected completion claims within an agent attempt; also
 	// pause repeated failed reviews across attempts when ProgressFiles are set.
 	NoProgressLimit int      `yaml:"no_progress_limit,omitempty" json:"no_progress_limit,omitempty"`
@@ -150,6 +156,12 @@ func (h StateHooks) ApplyOverrides(override StateHooks) StateHooks {
 	}
 	if override.MaxCmdTurns > 0 {
 		h.MaxCmdTurns = override.MaxCmdTurns
+	}
+	if override.MaxTokens > 0 {
+		h.MaxTokens = override.MaxTokens
+	}
+	if override.TruncationNudge != "" {
+		h.TruncationNudge = override.TruncationNudge
 	}
 	if len(override.PreRun) > 0 {
 		h.PreRun = override.PreRun

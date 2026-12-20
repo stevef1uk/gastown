@@ -30,6 +30,26 @@ func TestGoCompileVerifyCommandForBead_frontendReturnsEmpty(t *testing.T) {
 	}
 }
 
+func TestGoCompileVerifyCommandForBead_e2eReturnsEmpty(t *testing.T) {
+	t.Parallel()
+	v := WorkflowValidation{
+		LayoutRoot: "taskboard",
+		TestRunner: "go",
+		RequiredFiles: []string{
+			"taskboard/playwright.config.ts",
+			"taskboard/playwright/taskboard.spec.ts",
+			"taskboard/tests/e2e.spec.js",
+		},
+	}
+	dir := t.TempDir()
+	for _, path := range v.RequiredFiles {
+		got := GoCompileVerifyCommandForBead(v, dir, path)
+		if got != "" {
+			t.Errorf("E2E path %q should return empty Go compile verify cmd, got %q", path, got)
+		}
+	}
+}
+
 func TestGoCompileVerifyCommandForBead_storePackage(t *testing.T) {
 	t.Parallel()
 	v := WorkflowValidation{

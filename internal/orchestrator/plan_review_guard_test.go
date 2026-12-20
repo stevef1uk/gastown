@@ -75,6 +75,49 @@ func TestPlanReviewSpuriousFailureReason_missingBead(t *testing.T) {
 	}
 }
 
+func TestPlanReviewSpuriousFailureReason_supersededDuplicateBead(t *testing.T) {
+	townRoot := t.TempDir()
+	rig := "tasks"
+	v := WorkflowValidation{
+		LayoutRoot:        "taskboard",
+		BeadTitleContains: "Implement taskboard/",
+		RequiredFiles:     []string{"taskboard/web/static/js/api.js", "taskboard/internal/web/app.go"},
+	}
+	setListImplementBeadsByStatusHook(t, townRoot, rig, func(_, _ string, _ WorkflowValidation, status string) ([]PlanBead, error) {
+		switch status {
+		case "open":
+			return []PlanBead{
+				{ID: "ta-0yo", Title: "Implement taskboard/web/static/js/api.js per architecture"},
+				{ID: "ta-k4h", Title: "Implement taskboard/internal/web/app.go per architecture"},
+			}, nil
+		case "closed":
+			return []PlanBead{
+				{ID: "ta-6oj", Title: "Implement taskboard/web/static/js/api.js per architecture", Labels: []string{"gt:implement-superseded:ta-0yo"}},
+				{ID: "ta-cti", Title: "Implement taskboard/internal/web/app.go per architecture", Labels: []string{"gt:implement-superseded:ta-k4h"}},
+			}, nil
+		default:
+			return nil, nil
+		}
+	})
+	reason := PlanReviewSpuriousFailureReason(townRoot, rig, "Duplicate implementation beads exist: ta-6oj (closed) and ta-0yo (open)", v)
+	if reason == "" || !strings.Contains(reason, "gt:implement-superseded") {
+		t.Fatalf("expected spurious superseded-duplicate reason, got %q", reason)
+	}
+	// When a real non-superseded duplicate exists, do not treat failure as spurious.
+	setListImplementBeadsByStatusHook(t, townRoot, rig, func(_, _ string, _ WorkflowValidation, status string) ([]PlanBead, error) {
+		if status == "open" {
+			return []PlanBead{
+				{ID: "ta-0yo", Title: "Implement taskboard/web/static/js/api.js per architecture"},
+				{ID: "ta-dup", Title: "Implement taskboard/web/static/js/api.js per architecture"},
+			}, nil
+		}
+		return nil, nil
+	})
+	if reason := PlanReviewSpuriousFailureReason(townRoot, rig, "Duplicate implementation beads exist: ta-dup and ta-0yo", v); reason != "" {
+		t.Fatalf("expected real duplicate failure to pass through, got %q", reason)
+	}
+}
+
 func TestRejectSpuriousQAFailure_verifyPassesBeforeShellError(t *testing.T) {
 	townRoot := t.TempDir()
 	rig := "rigqa"

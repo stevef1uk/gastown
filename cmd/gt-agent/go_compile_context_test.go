@@ -168,3 +168,24 @@ func TestAppendGoCompileSourceContext_writesSnippet(t *testing.T) {
 		t.Fatalf("want snippet in feedback: %q", b.String())
 	}
 }
+
+func TestAppendGoCompileSourceContext_ignoresShellSyntaxError(t *testing.T) {
+	dir := t.TempDir()
+	storeDir := filepath.Join(dir, "taskboard", "internal", "store")
+	if err := os.MkdirAll(storeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storeDir, "postgres.go"), []byte("package store\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	v := orchestrator.WorkflowValidation{
+		LayoutRoot:    "taskboard",
+		RequiredFiles: []string{"taskboard/internal/store/postgres.go"},
+	}
+	shellErr := "/bin/sh: -c: line 0: syntax error near unexpected token `newline'\n/bin/sh: -c: line 0: `cd tasks/mayor/rig/taskboard && go test ./...</arg_value>'\n"
+	appendGoCompileSourceContext(&b, "", "", dir, "taskboard", "", v, "cd tasks/mayor/rig/taskboard && go test ./...</arg_value>", shellErr)
+	if b.Len() != 0 {
+		t.Fatalf("shell syntax error should not append Go compile context or recovery hints, got:\n%s", b.String())
+	}
+}

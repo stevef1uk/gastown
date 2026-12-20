@@ -123,6 +123,14 @@ type WorkflowInstance struct {
 	ReviewEscalations           map[string]int            `json:"review_escalations,omitempty"`
 	ReviewRecoveryBudgetStarted map[string]bool           `json:"review_recovery_budget_started,omitempty"`
 	VerificationErrors          map[string]int            `json:"verification_errors,omitempty"`
+	// TruncationErrors bounds repeated raw LLM truncation failures (finish_reason
+	// length) per state. Truncation is a model/transport limit rather than a
+	// contract defect, so it gets its own cap instead of burning no-progress.
+	TruncationErrors map[string]int `json:"truncation_errors,omitempty"`
+	// PhaseRewinds bounds repeated earlier-phase rewinds originating from the same
+	// delivery phase so an unresolvable cross-phase loop escalates to review_recovery
+	// instead of spinning indefinitely.
+	PhaseRewinds map[string]int `json:"phase_rewinds,omitempty"`
 }
 
 type ReviewProgress struct {

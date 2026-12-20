@@ -97,10 +97,18 @@ func foreignOwnerDesc(port int, rigRoot string) (string, bool) {
 	var foreign []string
 	proxiesOnly := true
 	for _, pid := range pids {
-		if rigOwnedPID(lsof, pid, rigRoot) {
+		owner, isForeign := classifyPortPID(lsof, pid, rigRoot)
+		if !isForeign {
 			continue
 		}
-		foreign = append(foreign, describePID(lsof, pid))
+		if owner == "" && !devPortOccupied(port) {
+			// Short-lived listener exited before cwd could be read.
+			continue
+		}
+		if owner == "" {
+			owner = fmt.Sprintf("pid %s", pid)
+		}
+		foreign = append(foreign, owner)
 		if !dockerPortProxyPID(pid) {
 			proxiesOnly = false
 		}
@@ -229,42 +237,43 @@ func pathWithinDevPortRig(root, candidate string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-// rigOwnedPID reports whether the process cwd resolves inside rigRoot.
-func rigOwnedPID(lsof, pid, rigRoot string) bool {
-	out, err := exec.Command(lsof, "-a", "-p", pid, "-d", "cwd", "-Fn").Output()
-	if err != nil {
-		return false
-	}
+// parseLsofCWD extracts the cwd path from `lsof -a -p <pid> -d cwd -Fn` output.
+func parseLsofCWD(out []byte) string {
 	for _, line := range strings.Split(string(out), "\n") {
-		if !strings.HasPrefix(line, "n") {
-			continue
-		}
-		cwd, err := filepath.EvalSymlinks(strings.TrimPrefix(line, "n"))
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(rigRoot, cwd)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return true
-		}
-	}
-	return false
-}
-
-// describePID builds a short human-readable owner description.
-func describePID(lsof, pid string) string {
-	out, err := exec.Command(lsof, "-a", "-p", pid, "-d", "cwd", "-Fn").Output()
-	cwd := ""
-	if err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if strings.HasPrefix(line, "n") {
-				cwd = strings.TrimPrefix(line, "n")
-				break
+		if strings.HasPrefix(line, "n") {
+			if p := strings.TrimSpace(strings.TrimPrefix(line, "n")); p != "" {
+				return p
 			}
 		}
 	}
-	if cwd == "" {
-		return fmt.Sprintf("pid %s", pid)
+	return ""
+}
+
+// pidCWD queries a PID's current working directory via lsof once. It still parses
+// stdout when Wait returns ECHILD ("wait: no child processes"), which happens
+// under daemon SIGCHLD reaping even though lsof wrote complete output and exited 0.
+func pidCWD(lsof, pid string) string {
+	out, err := exec.Command(lsof, "-a", "-p", pid, "-d", "cwd", "-Fn").Output()
+	if err != nil && !strings.Contains(err.Error(), "no child processes") {
+		return ""
 	}
-	return fmt.Sprintf("pid %s cwd=%s", pid, cwd)
+	return parseLsofCWD(out)
+}
+
+// classifyPortPID checks once whether pid's cwd is inside rigRoot. Returning the
+// same cwd for both ownership check and owner description eliminates the TOCTOU /
+// ECHILD mismatch where rigOwnedPID failed and a second lsof call printed a rig-local cwd.
+func classifyPortPID(lsof, pid, rigRoot string) (string, bool) {
+	cwd := pidCWD(lsof, pid)
+	return classifyPortCWD(pid, cwd, rigRoot)
+}
+
+func classifyPortCWD(pid, cwd, rigRoot string) (string, bool) {
+	if cwd == "" {
+		return "", true
+	}
+	if pathWithinDevPortRig(rigRoot, cwd) {
+		return "", false
+	}
+	return fmt.Sprintf("pid %s cwd=%s", pid, cwd), true
 }

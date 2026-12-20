@@ -72,6 +72,13 @@ func RewindToPhaseForClosedFile(townRoot, rig, filePath string, v WorkflowValida
 	if err != nil {
 		return "", fmt.Errorf("rewound active phase to %s for %s but failed to reopen implement beads: %w", targetPhase, filePath, err)
 	}
+	forcedReopened, err := reopenClosedImplementBeadsForPaths(townRoot, rig, reloaded.ForActivePhase(), []string{filePath})
+	if err != nil {
+		return "", fmt.Errorf("rewound active phase to %s for %s but failed to reopen closed bead: %w", targetPhase, filePath, err)
+	}
+	for _, id := range forcedReopened {
+		reopened = appendUniquePath(reopened, id)
+	}
 	_ = commitDoltWorkingSet(townRoot, rig) // best-effort commit of bead state changes
 
 	logLine := fmt.Sprintf("rewound active phase %s → %s to repair closed implement file %s", originalPhase, targetPhase, filePath)
@@ -237,7 +244,11 @@ func MaybeRewindToProblemPhaseForImplementation(townRoot, rig string, v Workflow
 		}
 	}
 	if firstProblem < 0 {
-		return rewindCompletedPhaseVerificationFailure(townRoot, rig, v, strings.Join(failureOutput, "\n"))
+		summaryOnly := ""
+		if len(failureOutput) > 0 {
+			summaryOnly = failureOutput[0]
+		}
+		return rewindCompletedPhaseVerificationFailure(townRoot, rig, v, strings.Join(failureOutput, "\n"), summaryOnly)
 	}
 
 	targetPhase := strings.TrimSpace(v.DeliveryPhases[firstProblem].ID)

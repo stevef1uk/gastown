@@ -51,6 +51,8 @@ func TestImplementationBeadRequiresVerify(t *testing.T) {
 		"app/backend/app/db/seed.py",
 		"app/cmd/server/main.go",
 		"app/internal/api/handlers_test.go",
+		"app/playwright/board.spec.ts",
+		"app/cypress/e2e/board.cy.ts",
 	}
 	notRequired := []string{
 		"app/planning/PLAN.md",
@@ -58,6 +60,8 @@ func TestImplementationBeadRequiresVerify(t *testing.T) {
 		"app/docker-compose.yml",
 		"app/frontend/package.json",
 		"app/frontend/tsconfig.json",
+		"app/playwright.config.ts",
+		"app/cypress.config.js",
 		"app/scripts/start_mac.sh",
 		"app/scripts/stop_windows.ps1",
 		"app/.gitignore",
@@ -189,5 +193,43 @@ func TestRewriteNpmPrefixDoesNotRewriteDocumentHeredoc(t *testing.T) {
 	v := orchestrator.WorkflowValidation{LayoutRoot: "app", TestRunner: "go"}
 	if fixed, changed := rewriteUnittestToWorkdir(cmd, "demo", v); changed || fixed != cmd {
 		t.Fatalf("document payload rewritten: %s", fixed)
+	}
+}
+
+// TestFrontendBeadAllowsConfiguredGoPhaseVerify prevents the frontend-only phase
+// deadlock (e.g. phase-2b-ux owning only dnd.js/ui.js with qa_verify_command
+// `cd taskboard && go test ./...`), where artifact validation requires running
+// the phase verify in-session while the frontend-bead guard blocked `go test`.
+func TestFrontendBeadAllowsConfiguredGoPhaseVerify(t *testing.T) {
+	town, rig := t.TempDir(), "tasks"
+	v := orchestrator.WorkflowValidation{
+		LayoutRoot:         "taskboard",
+		BeadTitleContains:  "Implement taskboard/",
+		TestRunner:         "go",
+		QAVerifyCommand:    "cd taskboard && go test ./...",
+		ActivePhaseIDField: "phase-2b-ux",
+		DeliveryPhases: []orchestrator.DeliveryPhase{
+			{
+				ID:              "phase-2b-ux",
+				RequiredFiles:   []string{"taskboard/web/static/js/dnd.js", "taskboard/web/static/js/ui.js"},
+				QAVerifyCommand: "cd taskboard && go test ./...",
+			},
+		},
+	}
+	orchestrator.ListImplementBeadsByStatusHook = func(_, _ string, _ orchestrator.WorkflowValidation, status string) ([]orchestrator.PlanBead, error) {
+		if status == "in_progress" {
+			return []orchestrator.PlanBead{{ID: "ta-502", Title: "Implement taskboard/web/static/js/dnd.js per architecture"}}, nil
+		}
+		return nil, nil
+	}
+	t.Cleanup(func() { orchestrator.ListImplementBeadsByStatusHook = nil })
+
+	// Configured phase verify must be allowed even when the active bead is a .js asset.
+	if err := validateImplementationCommandWithState("cd tasks/mayor/rig/taskboard && go test ./...", town, rig, "ta-502", v, false, nil, ""); err != nil {
+		t.Fatalf("configured phase verify should be allowed on frontend bead, got: %v", err)
+	}
+	// Non-phase web-asset go test remains blocked.
+	if err := validateImplementationCommandWithState("cd tasks/mayor/rig/taskboard && go test ./web/...", town, rig, "ta-502", v, false, nil, ""); err == nil {
+		t.Fatal("expected go test ./web/... to remain rejected on frontend bead")
 	}
 }

@@ -9,10 +9,15 @@ import (
 )
 
 func TestParseDependencyBlockedReport(t *testing.T) {
-	outcome, summary, ok := parseOrchestratedJSON(`{"outcome":"dependency_blocked","dependency":{"consumer":"app/a.py","dependency":"app/b.py","evidence":"python: ModuleNotFoundError"}}`)
-	var report orchestrator.DependencyBlock
-	if !ok || outcome != "dependency_blocked" || json.Unmarshal([]byte(summary), &report) != nil || report.Dependency != "app/b.py" || report.Evidence == "" {
-		t.Fatalf("lost structured report: %q %q %v", outcome, summary, ok)
+	for _, raw := range []string{
+		`{"outcome":"dependency_blocked","dependency":{"consumer":"app/a.py","dependency":"app/b.py","evidence":"python: ModuleNotFoundError"}}`,
+		`{"outcome":"dependency_blocked","consumer":"app/a.py","dependency":"app/b.py","evidence":"python: ModuleNotFoundError"}`,
+	} {
+		outcome, summary, ok := parseOrchestratedJSON(raw)
+		var report orchestrator.DependencyBlock
+		if !ok || outcome != "dependency_blocked" || json.Unmarshal([]byte(summary), &report) != nil || report.Consumer != "app/a.py" || report.Dependency != "app/b.py" || report.Evidence == "" {
+			t.Fatalf("lost structured report for %s: %q %q %v", raw, outcome, summary, ok)
+		}
 	}
 }
 

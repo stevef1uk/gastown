@@ -19,6 +19,10 @@ func TestValidateSummaryBeadIDs_ignoresDeliveryPhaseSlug(t *testing.T) {
 	if err := ValidateSummaryBeadIDs(summary, known, "te"); err != nil {
 		t.Fatalf("delivery phase slug must not be treated as bead ID: %v", err)
 	}
+	multi := "phase-1-core and phase-2b-ux are out of scope; reopen te-xoo"
+	if err := ValidateSummaryBeadIDs(multi, known, "te"); err != nil {
+		t.Fatalf("multi-hyphen phase slug (phase-2b-ux) must not be treated as foreign bead ID: %v", err)
+	}
 }
 
 func TestValidateSummaryBeadIDs_knownIDs(t *testing.T) {

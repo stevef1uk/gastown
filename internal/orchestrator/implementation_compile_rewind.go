@@ -137,10 +137,189 @@ func completedPhaseGoTestFailure(rigDir string, v WorkflowValidation, failureOut
 	return -1, nil, ""
 }
 
-func rewindCompletedPhaseVerificationFailure(townRoot, rig string, v WorkflowValidation, failureOutput string) (string, error) {
+func isPathTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '/' || b == '.'
+}
+
+func summaryContainsPathToken(summary, candidate string) bool {
+	if summary == "" || candidate == "" {
+		return false
+	}
+	lowerText := strings.ToLower(summary)
+	lowerCand := strings.ToLower(candidate)
+	start := 0
+	for {
+		idx := strings.Index(lowerText[start:], lowerCand)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(lowerCand)
+		beforeOK := pos == 0 || !isPathTokenChar(lowerText[pos-1])
+		afterOK := end == len(lowerText) || !isPathTokenChar(lowerText[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = pos + 1
+	}
+}
+
+func activePhaseHasNonGoRuntimeVerify(v WorkflowValidation) bool {
+	qaCmd := strings.ToLower(strings.TrimSpace(v.ActivePhaseQAVerifyCommand()))
+	for _, marker := range []string{"playwright", "cypress", "docker", "e2e", "pytest", "npm test", "curl "} {
+		if strings.Contains(qaCmd, marker) {
+			return true
+		}
+	}
+	for _, rel := range v.ForActivePhase().RequiredFiles {
+		if IsE2ETestPath(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+func summaryHasEarlierPhaseProviderFailureSignal(v WorkflowValidation, summary string) bool {
+	lower := strings.ToLower(strings.TrimSpace(summary))
+	if lower == "" {
+		return false
+	}
+	hasBlocker := false
+	for _, cue := range []string{
+		"blocked", "missing", "registers no", "404", "500", "timeout", "timed out",
+		"fail", "not implemented", "does not exist", "undefined", "broken", "cannot",
+		"no route", "no endpoint", "no handler", "no task", "must add", "need to add",
+		"add ", "implement ", "repair",
+	} {
+		if strings.Contains(lower, cue) {
+			hasBlocker = true
+			break
+		}
+	}
+	if !hasBlocker {
+		return false
+	}
+	if strings.Contains(lower, "verify is green") && !strings.Contains(lower, "blocked") && !strings.Contains(lower, "fail") && !strings.Contains(lower, "timeout") {
+		return false
+	}
+	if activePhaseHasNonGoRuntimeVerify(v) {
+		return true
+	}
+	for _, cue := range []string{
+		"earlier-phase", "earlier phase", "completed phase", "provider",
+		"route", "endpoint", "handler", "store", "model", "api",
+	} {
+		if strings.Contains(lower, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+// completedPhaseCitedProviderFailure detects when an active phase (e.g. browser/Playwright E2E)
+// fails runtime verification even though Go build/tests pass, and the failure summary explicitly
+// cites completed earlier-phase source files (by full or layout-relative directory path) as the
+// missing/broken provider. Only the structured summary is scanned (never raw shell dumps).
+func completedPhaseCitedProviderFailure(v WorkflowValidation, summary string) (int, []string, string) {
+	active := v.ActivePhaseIndex()
+	if !v.HasPhasedDelivery() || active <= 0 {
+		return -1, nil, ""
+	}
+	summary = strings.TrimSpace(summary)
+	if !summaryHasEarlierPhaseProviderFailureSignal(v, summary) {
+		return -1, nil, ""
+	}
+	layoutPrefix := strings.Trim(strings.TrimSpace(filepath.ToSlash(v.LayoutRoot)), "/")
+	if layoutPrefix != "" {
+		layoutPrefix += "/"
+	}
+	first := -1
+	var paths []string
+	for i := 0; i < active; i++ {
+		for _, rel := range normalizePathList(v.DeliveryPhases[i].RequiredFiles) {
+			if rel == "" {
+				continue
+			}
+			matched := summaryContainsPathToken(summary, rel)
+			if !matched && layoutPrefix != "" && strings.HasPrefix(strings.ToLower(rel), strings.ToLower(layoutPrefix)) {
+				stripped := rel[len(layoutPrefix):]
+				if strings.Contains(stripped, "/") {
+					matched = summaryContainsPathToken(summary, stripped)
+				}
+			}
+			if !matched {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			if i == first {
+				paths = appendUniquePath(paths, rel)
+			}
+		}
+		if first >= 0 {
+			break
+		}
+	}
+	if first < 0 || len(paths) == 0 {
+		return -1, nil, ""
+	}
+	return first, paths, summary
+}
+
+func appendCorrelatedPhaseTests(paths, phaseRequired []string, v WorkflowValidation) []string {
+	out := make([]string, 0, len(paths))
+	reqSet := map[string]bool{}
+	for _, r := range normalizePathList(phaseRequired) {
+		reqSet[r] = true
+	}
+	for _, p := range paths {
+		out = appendUniquePath(out, p)
+		if testPath := CorrelatedTestPathForSource(p, v); testPath != "" && reqSet[testPath] {
+			out = appendUniquePath(out, testPath)
+		}
+	}
+	return out
+}
+
+// RewindForCitedEarlierPhaseProvider rewinds the rig to the earliest completed delivery phase
+// whose required files are explicitly cited in a structured failure/recovery summary (for example,
+// when review_recovery routes implementation_rework to fix missing backend routes/methods in an
+// earlier phase). Returns "", nil when no earlier-phase provider repair is cited.
+func RewindForCitedEarlierPhaseProvider(townRoot, rig string, v WorkflowValidation, summary string) (string, error) {
+	if townRoot == "" || rig == "" {
+		return "", nil
+	}
+	idx, paths, cited := completedPhaseCitedProviderFailure(v, summary)
+	if idx < 0 {
+		return "", nil
+	}
+	phase := v.DeliveryPhases[idx]
+	if _, err := performRewindToPhase(townRoot, rig, phase.ID, v.ActivePhaseID(), paths); err != nil {
+		return "", err
+	}
+	reloaded, _, err := LoadRigWorkflowProfileFile(townRoot, rig)
+	if err != nil {
+		return "", err
+	}
+	reopenTargets := appendCorrelatedPhaseTests(paths, phase.RequiredFiles, v)
+	reopened, err := reopenClosedImplementBeadsForPaths(townRoot, rig, reloaded.ForActivePhase(), reopenTargets)
+	if err != nil {
+		return "", err
+	}
+	_ = commitDoltWorkingSet(townRoot, rig)
+	logLine := fmt.Sprintf("rewound active phase %s → %s for cited earlier-phase provider gap in %s", v.ActivePhaseID(), phase.ID, strings.Join(paths, ", "))
+	if len(reopened) > 0 {
+		logLine += "; reopened phase beads: " + strings.Join(reopened, ", ")
+	}
+	return logLine, fmt.Errorf("%s\n\nVerification summary:\n%s\nRepair this phase's files against SPEC/architecture, preserving their contracts, before returning to %s", logLine, truncateWorkflowText(cited, 4000), v.ActivePhaseID())
+}
+
+func rewindCompletedPhaseVerificationFailure(townRoot, rig string, v WorkflowValidation, failureOutput, failureSummary string) (string, error) {
 	rigDir := filepath.Join(townRoot, rig, "mayor", "rig")
 	idx, paths, output := completedPhasePythonFailure(rigDir, v, failureOutput)
 	kind := "Python verification errors"
+	reopenAllPhaseFiles := true
 	if idx < 0 {
 		idx, paths, output = completedPhaseGoCompileFailure(rigDir, v)
 		kind = "compiler errors"
@@ -148,6 +327,11 @@ func rewindCompletedPhaseVerificationFailure(townRoot, rig string, v WorkflowVal
 	if idx < 0 {
 		idx, paths, output = completedPhaseGoTestFailure(rigDir, v, failureOutput)
 		kind = "test failures"
+	}
+	if idx < 0 {
+		idx, paths, output = completedPhaseCitedProviderFailure(v, failureSummary)
+		kind = "cited earlier-phase provider gap"
+		reopenAllPhaseFiles = false
 	}
 	if idx < 0 {
 		return recoverSamePhaseTestFailure(townRoot, rig, v, failureOutput)
@@ -160,7 +344,11 @@ func rewindCompletedPhaseVerificationFailure(townRoot, rig string, v WorkflowVal
 	if err != nil {
 		return "", err
 	}
-	reopened, err := reopenClosedImplementBeadsForPaths(townRoot, rig, reloaded.ForActivePhase(), phase.RequiredFiles)
+	reopenTargets := phase.RequiredFiles
+	if !reopenAllPhaseFiles {
+		reopenTargets = appendCorrelatedPhaseTests(paths, phase.RequiredFiles, v)
+	}
+	reopened, err := reopenClosedImplementBeadsForPaths(townRoot, rig, reloaded.ForActivePhase(), reopenTargets)
 	if err != nil {
 		return "", err
 	}

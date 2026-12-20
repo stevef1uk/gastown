@@ -160,6 +160,106 @@ func getACPSessionPIDs() map[int]bool {
 	return pids
 }
 
+// parseNATSWrapperPIDs extracts PIDs of live `gt nats-wrapper` processes from
+// `ps -eo pid,args` output.
+func parseNATSWrapperPIDs(psOutput string) []int {
+	var pids []int
+	for _, line := range strings.Split(psOutput, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if filepath.Base(fields[1]) == "gt" && fields[2] == "nats-wrapper" {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// collectNATSPIDDir adds live PIDs (and their descendants) from a town's
+// `.gt-nats-pids/` directory to pids.
+func collectNATSPIDDir(pidDir string, childMap map[int][]int, pids map[int]bool) {
+	entries, err := os.ReadDir(pidDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(pidDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if processExists(pid) {
+			pids[pid] = true
+			addDescendants(pid, childMap, pids)
+		}
+	}
+}
+
+// getNATSSessionPIDs returns a set of PIDs belonging to active NATS-managed
+// Gas Town sessions (`gt nats-wrapper` processes and all their descendants,
+// including `gt-agent` workers). NATS sessions run without a controlling TTY
+// and outside tmux, so orphan/zombie cleanup must protect them explicitly.
+func getNATSSessionPIDs() map[int]bool {
+	return getNATSSessionPIDsWithChildMap(buildChildMap())
+}
+
+func getNATSSessionPIDsWithChildMap(childMap map[int][]int) map[int]bool {
+	pids := make(map[int]bool)
+
+	if out, err := exec.Command(FindPsBinary(), "-eo", "pid,args").Output(); err == nil {
+		for _, pid := range parseNATSWrapperPIDs(string(out)) {
+			pids[pid] = true
+			addDescendants(pid, childMap, pids)
+		}
+	}
+
+	seenDirs := make(map[string]bool)
+	addTownRoot := func(root string) {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			return
+		}
+		pidDir := filepath.Join(root, ".gt-nats-pids")
+		if seenDirs[pidDir] {
+			return
+		}
+		seenDirs[pidDir] = true
+		collectNATSPIDDir(pidDir, childMap, pids)
+	}
+	if envRoot := os.Getenv("GT_ROOT"); envRoot != "" {
+		addTownRoot(envRoot)
+	}
+	if homeDir, err := os.UserHomeDir(); err == nil {
+		addTownRoot(filepath.Join(homeDir, "gt"))
+	}
+
+	return pids
+}
+
+// getProtectedSessionPIDs returns the union of PIDs belonging to active tmux,
+// ACP, and NATS-managed Gas Town sessions (plus all their descendants).
+func getProtectedSessionPIDs() map[int]bool {
+	protectedPIDs := getTmuxSessionPIDs()
+	for pid := range getACPSessionPIDs() {
+		protectedPIDs[pid] = true
+	}
+	for pid := range getNATSSessionPIDs() {
+		protectedPIDs[pid] = true
+	}
+	return protectedPIDs
+}
+
 // sigkillGracePeriod is how long (in seconds) we wait after sending SIGTERM
 // before escalating to SIGKILL. If a process was sent SIGTERM and is still
 // around after this period, we use SIGKILL on the next cleanup cycle.
@@ -449,16 +549,9 @@ type OrphanedProcess struct {
 // Additionally, processes must be older than minOrphanAge seconds to be considered
 // orphaned. This prevents race conditions with newly spawned processes.
 func FindOrphanedClaudeProcesses() ([]OrphanedProcess, error) {
-	// Get PIDs belonging to valid Gas Town tmux sessions.
-	// These should not be killed even if they show TTY "?" during startup.
-	protectedPIDs := getTmuxSessionPIDs()
-
-	// Also protect ACP sessions (opencode agents running outside tmux)
-	// ACP sessions have their own lifecycle management and should not be killed
-	acpPIDs := getACPSessionPIDs()
-	for pid := range acpPIDs {
-		protectedPIDs[pid] = true
-	}
+	// Get PIDs belonging to valid Gas Town tmux, ACP, and NATS sessions.
+	// These should not be killed even if they show TTY "?".
+	protectedPIDs := getProtectedSessionPIDs()
 
 	// Use ps to get PID, TTY, command, and elapsed time for all processes
 	// TTY "?" indicates no controlling terminal
@@ -560,15 +653,8 @@ type ZombieProcess struct {
 // has died. Processes with a real TTY (e.g. pts/*) are skipped because those
 // are interactive terminal sessions, not zombies.
 func FindZombieClaudeProcesses() ([]ZombieProcess, error) {
-	// Get ALL valid PIDs (panes + their children) from active tmux sessions
-	validPIDs := getTmuxSessionPIDs()
-
-	// Also protect ACP sessions (opencode agents running outside tmux)
-	// ACP sessions have their own lifecycle management and should not be killed
-	acpPIDs := getACPSessionPIDs()
-	for pid := range acpPIDs {
-		validPIDs[pid] = true
-	}
+	// Get ALL valid PIDs (panes + their children) from active tmux, ACP, and NATS sessions
+	validPIDs := getProtectedSessionPIDs()
 
 	// SAFETY CHECK: If no valid PIDs found, tmux might be down or no sessions exist.
 	// Returning empty is safer than marking all Claude processes as zombies.
@@ -910,7 +996,7 @@ func isProcessStillOrphaned(pid int) bool {
 		return false
 	}
 
-	// Re-check against current tmux session PIDs
-	protectedPIDs := getTmuxSessionPIDs()
+	// Re-check against current tmux, ACP, and NATS session PIDs
+	protectedPIDs := getProtectedSessionPIDs()
 	return !protectedPIDs[pid]
 }

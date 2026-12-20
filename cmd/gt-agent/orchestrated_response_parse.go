@@ -10,20 +10,25 @@ import (
 )
 
 var (
-	gluedNativeToolRE = regexp.MustCompile(`(?i)(>>>>>>>\s*REPLACE|---END\s+EDIT|---END\s+WRITE)\s*(CMD:|READ:|EDIT:|WRITE:)`)
-	gluedCmdToToolRE  = regexp.MustCompile(`(?i)(CMD:\s*)(READ:|EDIT:|WRITE:)`)
-	cmdGluedToToolRE  = regexp.MustCompile(`(?i)(CMD:\s+.+?)\s+(EDIT:|WRITE:|READ:)`)
-	inlineToolRE      = regexp.MustCompile(`(?i)([^\s\n])(READ:|EDIT:|WRITE:)`)
-	bdListLimitValueRE   = regexp.MustCompile(`(?i)--limit(?:=|\s+)(\S+)`)
-	bdListWordRE         = regexp.MustCompile(`(?i)\bbd\s+list\b`)
-	bdListStatusGluedRE  = regexp.MustCompile(`(?i)--status=([a-z_,]+)\([^)]*\)`)
-	bdBeadNumericIDRE = regexp.MustCompile(`^\d+$`)
+	gluedNativeToolRE   = regexp.MustCompile(`(?i)(>>>>>>>\s*REPLACE|---END\s+EDIT|---END\s+WRITE)\s*(CMD:|READ:|EDIT:|WRITE:)`)
+	gluedCmdToToolRE    = regexp.MustCompile(`(?i)(CMD:\s*)(READ:|EDIT:|WRITE:)`)
+	cmdGluedToToolRE    = regexp.MustCompile(`(?i)(CMD:\s+.+?)\s+(EDIT:|WRITE:|READ:)`)
+	inlineToolRE        = regexp.MustCompile(`([^\s\n])(READ:|EDIT:|WRITE:)`)
+	bdListLimitValueRE  = regexp.MustCompile(`(?i)--limit(?:=|\s+)(\S+)`)
+	bdListWordRE        = regexp.MustCompile(`(?i)\bbd\s+list\b`)
+	bdListStatusGluedRE = regexp.MustCompile(`(?i)--status=([a-z_,]+)\([^)]*\)`)
+	bdBeadNumericIDRE   = regexp.MustCompile(`^\d+$`)
+	// MiniMax sometimes leaks its channel sentinel into command text:
+	//   CMD: ls ...]<]minimax[>[<tool_call>
+	// Treat the sentinel as a line break so it cannot reach /bin/sh.
+	minimaxChannelMarkerRE = regexp.MustCompile(`(?i)\]?<\]minimax\[>\[?`)
 )
 
 // preprocessOrchestratedResponse normalizes glued CMD/READ/EDIT markers before parsing.
 func preprocessOrchestratedResponse(response string) string {
 	response, restoreHeredocs := protectResponseHeredocBodies(response)
 	response = stripChannelMarkers(response)
+	response = stripMinimaxChannelMarkers(response)
 	response = unwrapJSONOrchestratedCommands(response)
 	response = unwrapJSONCommandArray(response)
 	// Some LLMs emit command arrays as {"cmds": [...]} inline with prose instead
@@ -47,6 +52,7 @@ func preprocessOrchestratedResponse(response string) string {
 	response = unwrapJSONToolCallCommand(response)
 	response = unwrapDSMLToolCalls(response)
 	response = unwrapFunctionToolCalls(response)
+	response = stripLeakedXMLToolTags(response)
 	response = unwrapCmdTagToolCalls(response)
 	response = unwrapJSONToolCallsFSM(response)
 	response = unwrapMarkdownFenceToolCalls(response)
@@ -91,15 +97,24 @@ func protectResponseHeredocBodies(response string) (string, func(string) string)
 // channel markers as separators between commands and internal reasoning prose.
 //
 // Without replacement:
-//   --limit=0proseCMD: next --flag    (unknown flag, shell error)
+//
+//	--limit=0proseCMD: next --flag    (unknown flag, shell error)
+//
 // With \n (single newline):
-//   --limit=0\nprose                  (inScript=true slurps "prose" into cmd)
+//
+//	--limit=0\nprose                  (inScript=true slurps "prose" into cmd)
+//
 // With \n\n (blank line, this):
-//   --limit=0\n\nprose                (blank line flushes script, prose ignored)
+//
+//	--limit=0\n\nprose                (blank line flushes script, prose ignored)
 var channelMarkerRE = regexp.MustCompile(`<\|[^|]+\|>`)
 
 func stripChannelMarkers(s string) string {
 	return channelMarkerRE.ReplaceAllString(s, "\n\n")
+}
+
+func stripMinimaxChannelMarkers(s string) string {
+	return minimaxChannelMarkerRE.ReplaceAllString(s, "\n\n")
 }
 
 // unwrapJSONOrchestratedCommands converts {"CMD":"..."} / {"cmd":"..."} lines local LLMs emit into CMD: lines.
@@ -287,16 +302,20 @@ func unwrapAngleBracketCMD(response string) string {
 	return strings.Join(out, "\n")
 }
 
-// stripFunctionalCommandsTags removes <functional_commands>, <invoke_tool>, and similar
-// XML tags that some LLMs emit around command blocks. These tags are not valid
-// CMD: markup and cause bash syntax errors when they leak into shell commands.
+// stripFunctionalCommandsTags removes <functional_commands>, <invoke_tool>, <tool_call>,
+// <arg_value>, and similar XML tags that some LLMs emit around command blocks. These tags
+// are not valid CMD: markup and cause bash syntax errors when they leak into shell commands.
 func stripFunctionalCommandsTags(response string) string {
 	lower := strings.ToLower(response)
 	if !strings.Contains(lower, "<functional_commands") &&
 		!strings.Contains(lower, "<invoke_tool") &&
 		!strings.Contains(lower, "</invoke_tool") &&
 		!strings.Contains(lower, "<tool_call") &&
-		!strings.Contains(lower, "</tool_call") {
+		!strings.Contains(lower, "</tool_call") &&
+		!strings.Contains(lower, "<arg_value") &&
+		!strings.Contains(lower, "</arg_value") &&
+		!strings.Contains(lower, "<arg_key") &&
+		!strings.Contains(lower, "</arg_key") {
 		return response
 	}
 	var out []string
@@ -310,10 +329,12 @@ func stripFunctionalCommandsTags(response string) string {
 			upper == "<INVOKE_TOOL />" || upper == "<INVOKE_TOOL/>" ||
 			upper == "<TOOL_CALL>" || upper == "</TOOL_CALL>" ||
 			upper == "<TOOL_CALL />" || upper == "<TOOL_CALL/>" ||
+			upper == "<ARG_VALUE>" || upper == "</ARG_VALUE>" ||
+			upper == "<ARG_KEY>" || upper == "</ARG_KEY>" ||
 			(strings.HasPrefix(upper, "<FUNCTIONAL_COMMANDS") && strings.HasSuffix(upper, "/>")) {
 			continue
 		}
-		// Handle inline tags: strip the tags, keep the content
+		// Handle inline tags: split on wrapper tags with blank lines so glued prose/commands separate cleanly.
 		cleaned := line
 		for _, tag := range []string{
 			"<functional_commands>", "</functional_commands>",
@@ -328,8 +349,12 @@ func stripFunctionalCommandsTags(response string) string {
 			"<tool_call />", "<tool_call/>",
 			"<TOOL_CALL>", "</TOOL_CALL>",
 			"<TOOL_CALL />", "<TOOL_CALL/>",
+			"<arg_value>", "</arg_value>",
+			"<ARG_VALUE>", "</ARG_VALUE>",
+			"<arg_key>", "</arg_key>",
+			"<ARG_KEY>", "</ARG_KEY>",
 		} {
-			cleaned = strings.ReplaceAll(cleaned, tag, "")
+			cleaned = strings.ReplaceAll(cleaned, tag, "\n\n")
 		}
 		cleaned = strings.TrimSpace(cleaned)
 		if cleaned != "" {
@@ -337,6 +362,58 @@ func stripFunctionalCommandsTags(response string) string {
 		} else if strings.TrimSpace(line) == "" {
 			out = append(out, "")
 		}
+	}
+	return strings.Join(out, "\n")
+}
+
+var leakedXMLToolTagRE = regexp.MustCompile(`(?i)</?(?:arg_value|arg_key|tool_call|parameter|function|invoke_tool|functional_commands)(?:\b|=)[^>]*>`)
+
+// stripLeakedXMLToolTags removes unmatched XML tool-call residue (e.g. stray </parameter>,
+// </function>, </arg_value>, or unclosed <function=END_RESPONSE>) outside native WRITE/EDIT
+// bodies after structured XML tool-call unwrapping has already run.
+func stripLeakedXMLToolTags(response string) string {
+	if !leakedXMLToolTagRE.MatchString(response) {
+		return response
+	}
+	lines := strings.Split(response, "\n")
+	var out []string
+	inWrite := false
+	inEdit := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		upper := strings.ToUpper(trimmed)
+		if inWrite {
+			out = append(out, line)
+			if upper == "---END WRITE---" {
+				inWrite = false
+			}
+			continue
+		}
+		if inEdit {
+			out = append(out, line)
+			if isNativeEditEndMarker(trimmed) || isShortNativeEditEndMarker(trimmed) {
+				inEdit = false
+			}
+			continue
+		}
+		if strings.HasPrefix(upper, "WRITE:") {
+			inWrite = true
+			out = append(out, line)
+			continue
+		}
+		if strings.HasPrefix(upper, "EDIT:") {
+			inEdit = true
+			out = append(out, line)
+			continue
+		}
+		if leakedXMLToolTagRE.MatchString(line) {
+			cleaned := leakedXMLToolTagRE.ReplaceAllString(line, "\n\n")
+			for _, part := range strings.Split(cleaned, "\n") {
+				out = append(out, strings.TrimSpace(part))
+			}
+			continue
+		}
+		out = append(out, line)
 	}
 	return strings.Join(out, "\n")
 }
@@ -488,6 +565,47 @@ func normalizeNativeEditEndLines(response string) string {
 // unwrapFunctionToolCalls converts <Function><functionName>cmdi</functionName><functionArgs>{...}</functionArgs></Function>
 // blocks into CMD: lines. Some LLMs emit this XML format for tool calls.
 func unwrapFunctionToolCalls(response string) string {
+	if !strings.Contains(response, "<invoke") && !strings.Contains(response, "<function=") {
+		return response
+	}
+	// Replace <function=...>...</function> blocks in place so downstream
+	// parseFunctionXML does not extract the same block a second time.
+	if strings.Contains(response, "<function=") {
+		var b strings.Builder
+		remain := response
+		for {
+			start := strings.Index(remain, "<function=")
+			if start < 0 {
+				b.WriteString(remain)
+				break
+			}
+			gt := strings.IndexByte(remain[start:], '>')
+			if gt < 0 {
+				b.WriteString(remain)
+				break
+			}
+			bodyStart := start + gt + 1
+			endRel := strings.Index(remain[bodyStart:], "</function>")
+			if endRel < 0 {
+				b.WriteString(remain)
+				break
+			}
+			blockEnd := bodyStart + endRel + len("</function>")
+			b.WriteString(remain[:start])
+			tcs := parseFunctionXML(remain[start:blockEnd])
+			for _, tc := range tcs {
+				if content := strings.TrimSpace(tc.Content); content != "" {
+					b.WriteString("\n")
+					b.WriteString(tc.Tool)
+					b.WriteString(": ")
+					b.WriteString(content)
+					b.WriteString("\n")
+				}
+			}
+			remain = remain[blockEnd:]
+		}
+		response = b.String()
+	}
 	if !strings.Contains(response, "<invoke") {
 		return response
 	}
@@ -497,7 +615,14 @@ func unwrapFunctionToolCalls(response string) string {
 	}
 	var out []string
 	for _, tc := range tcs {
-		out = append(out, tc.Tool+": "+tc.Content)
+		content := strings.TrimSpace(tc.Content)
+		if content == "" {
+			continue
+		}
+		out = append(out, tc.Tool+": "+content)
+	}
+	if len(out) == 0 {
+		return response
 	}
 	return response + "\n" + strings.Join(out, "\n")
 }
@@ -651,16 +776,16 @@ func unwrapMarkdownFencedToolBlocks(response string) string {
 			if strings.HasPrefix(trimmed, "```") {
 				inner := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 				upper := strings.ToUpper(inner)
-			if strings.HasPrefix(upper, "CMD:") || strings.HasPrefix(upper, "READ:") ||
-				strings.HasPrefix(upper, "EDIT:") || strings.HasPrefix(upper, "WRITE:") {
-				parts := strings.SplitN(inner, " ", 2)
-				if len(parts) == 2 {
-					out = append(out, strings.ToUpper(parts[0])+" "+parts[1])
-				} else {
-					out = append(out, strings.ToUpper(inner))
+				if strings.HasPrefix(upper, "CMD:") || strings.HasPrefix(upper, "READ:") ||
+					strings.HasPrefix(upper, "EDIT:") || strings.HasPrefix(upper, "WRITE:") {
+					parts := strings.SplitN(inner, " ", 2)
+					if len(parts) == 2 {
+						out = append(out, strings.ToUpper(parts[0])+" "+parts[1])
+					} else {
+						out = append(out, strings.ToUpper(inner))
+					}
+					continue
 				}
-				continue
-			}
 				prevIsBareCMD := false
 				if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "CMD:" {
 					prevIsBareCMD = true
@@ -900,8 +1025,8 @@ func stripLeadingMarkdownBoldFromShell(cmd string) string {
 }
 
 var (
-	trailingStarsRE   = regexp.MustCompile(`\*{1,3}\s*$`)
-	htmlNoiseTagsRE   = regexp.MustCompile(`(?i)</?(?:summary|details|code|pre|span|div|p)\b[^>]*>`)
+	trailingStarsRE = regexp.MustCompile(`\*{1,3}\s*$`)
+	htmlNoiseTagsRE = regexp.MustCompile(`(?i)</?(?:br|summary|details|code|pre|span|div|p|arg_value|arg_key|tool_call|parameter|function|invoke|invoke_tool|functional_commands)(?:\b|=|/)[^>]*>`)
 )
 
 func stripHTMLTagsFromShellCommand(cmd string) string {
@@ -909,6 +1034,19 @@ func stripHTMLTagsFromShellCommand(cmd string) string {
 		return cmd
 	}
 	return strings.TrimSpace(htmlNoiseTagsRE.ReplaceAllString(cmd, ""))
+}
+
+// stripDSMLTrailer drops DeepSeek tool-call markup (e.g. "</｜DSML｜ parameter>"
+// or "</｜｜DSML｜｜ parameter>") that models leak onto the end of a CMD: line.
+func stripDSMLTrailer(cmd string) string {
+	i := strings.Index(cmd, "｜DSML｜")
+	if i < 0 {
+		return cmd
+	}
+	head := strings.TrimRight(cmd[:i], "｜")
+	head = strings.TrimSuffix(head, "</")
+	head = strings.TrimSuffix(head, "<")
+	return strings.TrimSpace(head)
 }
 
 // sanitizeOrchestratedShellCommand trims model prose/JSON glued onto shell commands.
@@ -930,6 +1068,10 @@ func sanitizeOrchestratedShellCommand(cmd string) (string, bool) {
 		cmd = stripped
 		changed = true
 	}
+	if stripped := stripDSMLTrailer(cmd); stripped != cmd {
+		cmd = stripped
+		changed = true
+	}
 	if fixed, ok := trimJSONGluedToShellCommand(cmd); ok {
 		cmd = fixed
 		changed = true
@@ -948,7 +1090,6 @@ func sanitizeOrchestratedShellCommand(cmd string) (string, bool) {
 	cmd = trailingStarsRE.ReplaceAllString(cmd, "")
 	return strings.TrimSpace(cmd), changed
 }
-
 
 func trimJSONGluedToShellCommand(cmd string) (string, bool) {
 	for _, needle := range []string{`{"outcome"`, `{" outcome"`} {
@@ -1276,7 +1417,7 @@ var ff = "\uFF5C"
 // mapToolName maps various LLM tool names to canonical codes.
 func mapToolName(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "cmd", "command", "cmdi", "shell":
+	case "bash", "cmd", "command", "cmdi", "shell", "exec", "exec_command", "run_command", "execute_command", "run_shell_command":
 		return "CMD"
 	case "read", "read_file":
 		return "READ"
@@ -1389,13 +1530,15 @@ func extractDSMLParamByTool(params map[string]string, tool string) string {
 	var keys []string
 	switch tool {
 	case "CMD":
-		keys = []string{"command", "cmd", "bash"}
+		keys = []string{"command", "cmd", "shell", "bash"}
 	case "READ", "WRITE", "EDIT":
 		keys = []string{"file_path", "path", "fp"}
 	}
 	for _, k := range keys {
-		if v, ok := params[k]; ok && v != "" {
-			return v
+		if v, ok := params[k]; ok {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				return trimmed
+			}
 		}
 	}
 	return ""
@@ -1523,7 +1666,108 @@ func parseFunctionXML(s string) []ToolCall {
 		}
 		remain = remain[end:]
 	}
+	// Qwen3 / Nemotron / LFM XML tool calls:
+	//   <function=CMD><parameter=shell>...</parameter></function>
+	//   <function=CMD><parameter=command>...</parameter></function>
+	//   <function=CMD><parameter>shell</parameter><parameter>...</parameter></function>
+	remain = s
+	for {
+		start := strings.Index(remain, "<function=")
+		if start < 0 {
+			break
+		}
+		gt := strings.IndexByte(remain[start:], '>')
+		if gt < 0 {
+			break
+		}
+		name := strings.TrimSpace(strings.Trim(remain[start+len("<function="):start+gt], `"'`))
+		bodyStart := start + gt + 1
+		endRel := strings.Index(remain[bodyStart:], "</function>")
+		if endRel < 0 {
+			break
+		}
+		body := remain[bodyStart : bodyStart+endRel]
+		remain = remain[bodyStart+endRel+len("</function>"):]
+
+		tool := mapToolName(name)
+		if tool == "" {
+			continue
+		}
+		params := extractFunctionEqualsParams(body)
+		content := extractDSMLParamByTool(params, tool)
+		if content == "" && tool == "CMD" && len(params) == 1 {
+			for k, v := range params {
+				v = strings.TrimSpace(v)
+				if v == "" {
+					continue
+				}
+				switch k {
+				case "script", "sh", "input", "code":
+					content = v
+				case "cd", "bd", "go", "cat", "ls", "grep", "sed":
+					content = k + " " + v
+				}
+			}
+		}
+		if content != "" {
+			result = append(result, ToolCall{Tool: tool, Content: content})
+		}
+	}
 	return result
+}
+
+func extractFunctionEqualsParams(body string) map[string]string {
+	params := make(map[string]string)
+	// Named form: <parameter=shell>...</parameter>
+	rest := body
+	for {
+		i := strings.Index(rest, "<parameter=")
+		if i < 0 {
+			break
+		}
+		rest = rest[i+len("<parameter="):]
+		gt := strings.IndexByte(rest, '>')
+		if gt < 0 {
+			break
+		}
+		key := strings.ToLower(strings.TrimSpace(strings.Trim(rest[:gt], `"'`)))
+		rest = rest[gt+1:]
+		k := strings.Index(rest, "</parameter>")
+		if k < 0 {
+			break
+		}
+		if key != "" {
+			params[key] = strings.TrimSpace(rest[:k])
+		}
+		rest = rest[k+len("</parameter>"):]
+	}
+	if len(params) > 0 {
+		return params
+	}
+	// Positional fallback: <parameter>shell</parameter><parameter>cmd...</parameter>
+	var bare []string
+	rest = body
+	for {
+		i := strings.Index(rest, "<parameter>")
+		if i < 0 {
+			break
+		}
+		rest = rest[i+len("<parameter>"):]
+		k := strings.Index(rest, "</parameter>")
+		if k < 0 {
+			break
+		}
+		if v := strings.TrimSpace(rest[:k]); v != "" {
+			bare = append(bare, v)
+		}
+		rest = rest[k+len("</parameter>"):]
+	}
+	if len(bare) == 2 {
+		params[strings.ToLower(bare[0])] = bare[1]
+	} else if len(bare) == 1 {
+		params["cmd"] = bare[0]
+	}
+	return params
 }
 
 func parseCmdTag(s string) []ToolCall {

@@ -65,6 +65,30 @@ func TestValidateNodeImplementationCommand_allowsPlaywrightInstallForNonDockerNo
 	if err := validateNodeImplementationCommand("npx playwright install --with-deps chromium", v); err != nil {
 		t.Fatalf("non-Docker Node workflow should preserve existing behavior: %v", err)
 	}
+
+	// A future deploy phase with a Dockerfile must NOT block host Playwright install
+	// when the active phase runs host Playwright directly.
+	phased := orchestrator.WorkflowValidation{
+		LayoutRoot:         "app",
+		TestRunner:         "go",
+		RequiredFiles:      []string{"app/package.json", "app/playwright.config.ts", "app/playwright/app.spec.ts", "app/Dockerfile"},
+		ActivePhaseIDField: "phase-3-browser",
+		DeliveryPhases: []orchestrator.DeliveryPhase{
+			{
+				ID:              "phase-3-browser",
+				RequiredFiles:   []string{"app/package.json", "app/playwright.config.ts", "app/playwright/app.spec.ts"},
+				QAVerifyCommand: "cd app && go test ./... && ./node_modules/.bin/playwright test --config playwright.config.ts playwright",
+			},
+			{
+				ID:              "phase-4-deploy",
+				RequiredFiles:   []string{"app/Dockerfile"},
+				QAVerifyCommand: "cd app && docker build -t app:local .",
+			},
+		},
+	}
+	if err := validateNodeImplementationCommand("cd app && npx playwright install chromium", phased); err != nil {
+		t.Fatalf("host Playwright phase with future Dockerfile phase should allow playwright install, got: %v", err)
+	}
 }
 
 func TestValidateNodeImplementationCommand_allowsDeclaredDependencyFreeNodeVerify(t *testing.T) {

@@ -35,6 +35,22 @@ func TestPlanAcceptanceBullets_noBareModulePathsWithLayoutRoot(t *testing.T) {
 	}
 }
 
+func TestCheckDocLayoutPathPrefix_allowsRelativePathsAfterCDLayoutRoot(t *testing.T) {
+	t.Parallel()
+	v := WorkflowValidation{
+		LayoutRoot:    "taskboard",
+		RequiredFiles: []string{"taskboard/web/static/app.js", "taskboard/web/static/css/tokens.css"},
+	}
+	doc := "### ta-cws: taskboard/web/static/app.js\n- Verify: `cd taskboard && node --check web/static/app.js`\n- Verify: `cd ./taskboard && test -s web/static/css/tokens.css`\n"
+	if issues := checkDocLayoutPathPrefix("plan.md", doc, v); len(issues) > 0 {
+		t.Fatalf("expected cd layout_root verify commands to pass, got %v", issues)
+	}
+	badDoc := "### ta-cws: web/static/app.js\n"
+	if issues := checkDocLayoutPathPrefix("plan.md", badDoc, v); len(issues) == 0 {
+		t.Fatal("expected bare path outside cd layout_root to be flagged")
+	}
+}
+
 func TestPlanAcceptanceBullets_storeGoUsesDefaultBullets(t *testing.T) {
 	t.Parallel()
 	bullets := planAcceptanceBullets("linkshelf/internal/store/store.go", WorkflowValidation{

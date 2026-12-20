@@ -53,3 +53,19 @@ func TestFormatCorruptedGoFileRecoveryHint(t *testing.T) {
 		t.Fatalf("hint=%q", hint)
 	}
 }
+
+func TestFormatCorruptedGoFileRecoveryHint_ignoresShellSyntaxError(t *testing.T) {
+	out := "/bin/sh: -c: line 0: syntax error near unexpected token `newline'\n/bin/sh: -c: line 0: `cd tasks/mayor/rig/taskboard && go test ./...</arg_value>'\n"
+	hint := FormatCorruptedGoFileRecoveryHint(out, []string{"taskboard/internal/store/postgres.go"})
+	if hint != "" {
+		t.Fatalf("shell syntax error must not trigger corrupted Go file hint, got: %q", hint)
+	}
+}
+
+func TestFormatCorruptedGoFileRecoveryHint_requiresCitedGoFile(t *testing.T) {
+	out := "./api.go:15:2: syntax error: unexpected }\n"
+	hint := FormatCorruptedGoFileRecoveryHint(out, []string{"taskboard/internal/store/postgres.go", "taskboard/internal/web/api.go"})
+	if !strings.Contains(hint, "taskboard/internal/web/api.go") || strings.Contains(hint, "postgres.go") {
+		t.Fatalf("expected hint for cited api.go only, got: %q", hint)
+	}
+}

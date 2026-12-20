@@ -375,3 +375,60 @@ func TestOrphanedProcess_TownRoot_Populated(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNATSWrapperPIDs(t *testing.T) {
+	sample := strings.Join([]string{
+		"  PID ARGS",
+		" 9353 /Users/stevef/.local/bin/gt nats-wrapper --session ta-tasks-polecat --nats-url nats://127.0.0.1:4222 -- bash -c gt-agent",
+		" 9371 gt-agent [GAS TOWN] polecat --orchestrated",
+		"15135 gt nats-wrapper --session hq-mayor -- gt-agent",
+		"15999 grep nats-wrapper",
+		"16000 /usr/bin/python3 script.py nats-wrapper",
+	}, "\n")
+
+	got := parseNATSWrapperPIDs(sample)
+	if len(got) != 2 || got[0] != 9353 || got[1] != 15135 {
+		t.Fatalf("parseNATSWrapperPIDs() = %v, want [9353 15135]", got)
+	}
+
+	childMap := map[int][]int{
+		9353:  {9371},
+		9371:  {9400},
+		15135: {15141},
+	}
+	protected := make(map[int]bool)
+	for _, pid := range got {
+		protected[pid] = true
+		addDescendants(pid, childMap, protected)
+	}
+	for _, want := range []int{9353, 9371, 9400, 15135, 15141} {
+		if !protected[want] {
+			t.Errorf("expected PID %d to be protected under live nats-wrapper", want)
+		}
+	}
+	if protected[15999] || protected[16000] {
+		t.Errorf("unexpected non-wrapper PID protected: %v", protected)
+	}
+}
+
+func TestCollectNATSPIDDir(t *testing.T) {
+	pidDir := t.TempDir()
+	selfPID := os.Getpid()
+	if err := os.WriteFile(filepath.Join(pidDir, "ta-tasks-polecat"), []byte(strconv.Itoa(selfPID)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pidDir, "dead-session"), []byte("99999999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	childMap := map[int][]int{
+		selfPID: {424242},
+	}
+	protected := make(map[int]bool)
+	collectNATSPIDDir(pidDir, childMap, protected)
+	if !protected[selfPID] || !protected[424242] {
+		t.Fatalf("expected live NATS PID %d and child 424242 to be protected, got %v", selfPID, protected)
+	}
+	if protected[99999999] {
+		t.Fatalf("expected dead PID not to be protected, got %v", protected)
+	}
+}

@@ -42,7 +42,7 @@ func GoCompileVerifyCommandForBead(v WorkflowValidation, mayorRigDir, beadPath s
 	} else if verify != "" {
 		return verify
 	}
-	if IsFrontendImplementPath(beadPath) {
+	if IsFrontendImplementPath(beadPath) || IsE2ETestPath(beadPath) {
 		return ""
 	}
 	var cmd string

@@ -142,8 +142,7 @@ func staticRefBaseName(ref string, mapping WebStaticMapping) string {
 }
 
 func staticRefExistsOnDisk(rigDir string, v WorkflowValidation, mapping WebStaticMapping, webRoot, htmlRel, ref string) bool {
-	disk := mapping.WebDiskPathForURLRef(webRoot, htmlRel, ref)
-	if disk != "" {
+	for _, disk := range mapping.WebDiskPathsForURLRef(webRoot, htmlRel, ref) {
 		if info, err := os.Stat(disk); err == nil && !info.IsDir() {
 			return true
 		}

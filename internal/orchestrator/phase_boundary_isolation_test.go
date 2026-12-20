@@ -173,3 +173,63 @@ func TestEnsurePhaseBoundaryIsolation_rescuesPastFilesTrappedInFutureStash(t *te
 		t.Fatalf("expected scripts/stop.sh to be restored on disk: %v (restored list: %v)", err, restored)
 	}
 }
+
+func TestEnsurePhaseBoundaryIsolation_preservesStaticAssetsDuringRewind(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rig := "testrig"
+	rigDir := filepath.Join(dir, rig, "mayor", "rig")
+
+	v := WorkflowValidation{
+		LayoutRoot: "taskboard",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1-app", RequiredFiles: []string{"taskboard/web/assets.go"}},
+			{ID: "phase-2-kanban", RequiredFiles: []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css", "taskboard/internal/web/app_test.go"}},
+			{ID: "phase-3-browser", RequiredFiles: []string{"taskboard/playwright/taskboard.spec.ts"}},
+			{ID: "phase-4-deploy", RequiredFiles: []string{"taskboard/Dockerfile"}},
+		},
+		ActivePhaseIDField:      "phase-1-app",
+		RewoundFromPhaseIDField: "phase-3-browser",
+	}
+
+	for _, f := range []string{
+		"taskboard/web/assets.go",
+		"taskboard/web/static/app.js",
+		"taskboard/internal/web/app_test.go",
+		"taskboard/playwright/taskboard.spec.ts",
+		"taskboard/Dockerfile",
+	} {
+		p := filepath.Join(rigDir, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("// "+f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pre-stash style.css to verify rewind also restores already-stashed static assets.
+	stashedCSS := filepath.Join(rigDir, ".gastown", "phase-stash", "phase-2-kanban", "taskboard", "web", "static", "style.css")
+	if err := os.MkdirAll(filepath.Dir(stashedCSS), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stashedCSS, []byte("body{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	isolated, restored, err := EnsurePhaseBoundaryIsolation(dir, rig, v)
+	if err != nil {
+		t.Fatalf("EnsurePhaseBoundaryIsolation: %v", err)
+	}
+	// Static assets from phase-2-kanban (<= rewound_from_phase_id) must stay/be restored on disk.
+	for _, keep := range []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css"} {
+		if _, err := os.Stat(filepath.Join(rigDir, filepath.FromSlash(keep))); err != nil {
+			t.Fatalf("expected static asset %s preserved during rewind: %v (isolated=%v restored=%v)", keep, err, isolated, restored)
+		}
+	}
+	// Future Go tests, E2E specs, and phases beyond rewound_from_phase_id must still be stashed.
+	for _, stash := range []string{"taskboard/internal/web/app_test.go", "taskboard/playwright/taskboard.spec.ts", "taskboard/Dockerfile"} {
+		if _, err := os.Stat(filepath.Join(rigDir, filepath.FromSlash(stash))); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be stashed during rewind (isolated=%v)", stash, isolated)
+		}
+	}
+}

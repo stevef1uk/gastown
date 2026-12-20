@@ -166,6 +166,18 @@ func TestDependencyBlockRequiresFutureOwnedProviderAndEvidence(t *testing.T) {
 	}
 }
 
+func TestDependencyReportProblemAcceptsNestedAndDecoratedPayload(t *testing.T) {
+	v := dependencyFixture()
+	summary := `{"outcome":"dependency_blocked","dependency":{"consumer":"app/frontend/page.tsx (sm-page, phase foundation)","dependency":"app/frontend/package.json (sm-package, future phase client)","evidence":"npm run build: ENOENT package.json"}}`
+	problem, err := dependencyReportProblem(v, summary)
+	if err != nil {
+		t.Fatalf("dependency report rejected: %v", err)
+	}
+	if !strings.Contains(problem, "app/frontend/page.tsx requires future-phase file app/frontend/package.json") {
+		t.Fatalf("unexpected normalized problem: %s", problem)
+	}
+}
+
 func TestDependencyRepairRoutesAndPreservesCompletedWork(t *testing.T) {
 	for _, outcome := range []string{"success", "failure", "dependency_blocked"} {
 		t.Run(outcome, func(t *testing.T) {

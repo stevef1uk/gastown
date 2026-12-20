@@ -153,6 +153,19 @@ func AllowedQAReworkWebImplementWrite(townRoot, rig, activeBead, activePath, wri
 	return false
 }
 
+// IsE2EConfigPath reports whether path is an E2E runner configuration file
+// (e.g. playwright.config.ts). Config files are validated per-file on disk so
+// closing a config bead does not deadlock behind an unimplemented E2E spec bead.
+func IsE2EConfigPath(path string) bool {
+	switch strings.ToLower(filepath.Base(strings.TrimSpace(path))) {
+	case "playwright.config.ts", "playwright.config.js", "playwright.config.mjs", "playwright.config.cjs",
+		"cypress.config.ts", "cypress.config.js", "cypress.config.mjs", "cypress.config.cjs":
+		return true
+	default:
+		return false
+	}
+}
+
 // ImplementationBeadRequiresVerify reports whether closing this implement bead must
 // wait for a green per-bead or phase verify. Compiled backend source and tests
 // (.go, .py) and end-to-end test files (Playwright/Cypress) carry a real
@@ -164,6 +177,9 @@ func AllowedQAReworkWebImplementWrite(townRoot, rig, activeBead, activePath, wri
 // implementation can complete.
 func ImplementationBeadRequiresVerify(beadPath string) bool {
 	beadPath = filepath.ToSlash(strings.TrimSpace(beadPath))
+	if IsE2EConfigPath(beadPath) {
+		return false
+	}
 	if IsE2ETestPath(beadPath) {
 		return true
 	}

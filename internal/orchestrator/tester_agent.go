@@ -167,6 +167,37 @@ func PhaseShipsAutomatedTests(p DeliveryPhase) bool {
 	return true
 }
 
+func sourceTestEcosystem(path string) string {
+	norm := strings.ToLower(filepath.ToSlash(strings.TrimSpace(path)))
+	if norm == "" {
+		return ""
+	}
+	base := filepath.Base(norm)
+	if strings.Contains(norm, "/playwright/") || strings.HasPrefix(norm, "playwright/") ||
+		strings.Contains(norm, "/cypress/") || strings.HasPrefix(norm, "cypress/") ||
+		strings.Contains(norm, "/e2e/") || strings.HasPrefix(norm, "e2e/") ||
+		strings.HasSuffix(base, ".cy.ts") || strings.HasSuffix(base, ".cy.js") ||
+		strings.HasSuffix(base, ".e2e.ts") || strings.HasSuffix(base, ".e2e.js") {
+		return "e2e"
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".go":
+		return "go"
+	case ".py":
+		return "python"
+	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
+		return "js"
+	case ".rs":
+		return "rust"
+	case ".java":
+		return "java"
+	case ".rb":
+		return "ruby"
+	default:
+		return ""
+	}
+}
+
 // PhaseShipsAutomatedTests reports whether delivery phase p ships automated tests
 // within the context of workflow v. In addition to PhaseShipsAutomatedTests(p),
 // a build/compile-only phase (no automated test runner in qa_verify_command and no
@@ -226,6 +257,59 @@ func (v WorkflowValidation) PhaseShipsAutomatedTests(p DeliveryPhase) bool {
 		}
 	}
 	return false
+}
+
+// PhaseRequiresTestPlanBlock reports whether delivery phase p must have a
+// `### <phase-id>` block in TEST_PLAN.md. Unlike PhaseShipsAutomatedTests
+// (which also allows optional companion-test rows when a phase owns source
+// files), a phase that declares zero test files in required_files while other
+// delivery phases explicitly schedule test files for every code ecosystem in p
+// (e.g. a foundation Go phase with `go test ./pkg` as a compile/smoke gate while
+// later phases explicitly own the `*_test.go` files) is NOT forced to have a
+// TEST_PLAN.md block — preventing a deadlock when test_review instructs the
+// tester to omit tests from that phase.
+func (v WorkflowValidation) PhaseRequiresTestPlanBlock(p DeliveryPhase) bool {
+	if !v.PhaseShipsAutomatedTests(p) {
+		return false
+	}
+	for _, f := range p.RequiredFiles {
+		if IsTestImplementPath(f) {
+			return true
+		}
+	}
+	if len(v.DeliveryPhases) <= 1 || len(p.RequiredFiles) == 0 {
+		return true
+	}
+	otherPhaseTestEcosystems := map[string]bool{}
+	for _, other := range v.DeliveryPhases {
+		if strings.EqualFold(strings.TrimSpace(other.ID), strings.TrimSpace(p.ID)) {
+			continue
+		}
+		for _, f := range other.RequiredFiles {
+			if IsTestImplementPath(f) {
+				if eco := sourceTestEcosystem(f); eco != "" {
+					otherPhaseTestEcosystems[eco] = true
+				}
+			}
+		}
+	}
+	if len(otherPhaseTestEcosystems) == 0 {
+		return true
+	}
+	cmd := strings.ToLower(strings.TrimSpace(p.QAVerifyCommand))
+	jsRunner := jsOrBrowserTestRunnerRE.MatchString(cmd)
+	sawSource := false
+	for _, f := range p.RequiredFiles {
+		if isNonTestOnlyFile(f) || (!jsRunner && isStaticWebAssetFile(f)) {
+			continue
+		}
+		sawSource = true
+		eco := sourceTestEcosystem(f)
+		if eco == "" || !otherPhaseTestEcosystems[eco] {
+			return true
+		}
+	}
+	return !sawSource
 }
 
 // TestPlanRequirementIDs returns the `### <req-id>` headings in TEST_PLAN.md.
@@ -565,7 +649,7 @@ func testPlanPhaseScope(v WorkflowValidation) map[string]bool {
 			scope[id] = true
 		}
 	}
-	for _, id := range v.CompletedPhaseIDs() {
+	for _, id := range v.PriorCompletedPhaseIDs() {
 		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
 			scope[id] = true
 		}
@@ -828,15 +912,24 @@ func ValidateTestPlanPaths(v WorkflowValidation, blocks []TestPlanBlock) error {
 		if phaseID == "" {
 			phaseID = strings.TrimSpace(b.ReqID)
 		}
-		for _, phase := range v.DeliveryPhases {
-			if phase.ID == phaseID && !v.PhaseShipsAutomatedTests(phase) {
-				return fmt.Errorf("TEST_PLAN.md includes setup-only phase %q: omit this row; no test file is required and architecture_failure is not appropriate for a setup-only phase", phaseID)
+		var matchedPhase *DeliveryPhase
+		for idx := range v.DeliveryPhases {
+			phase := &v.DeliveryPhases[idx]
+			if phase.ID == phaseID {
+				matchedPhase = phase
+				if !v.PhaseShipsAutomatedTests(*phase) {
+					return fmt.Errorf("TEST_PLAN.md includes setup-only phase %q: omit this row; no test file is required and architecture_failure is not appropriate for a setup-only phase", phaseID)
+				}
+				break
 			}
 		}
 		testFile := cleanPlannedTestFilePath(b.TestFile)
 		if testFile == "" || (!IsTestImplementPath(testFile) &&
 			!strings.HasSuffix(testFile, ".test.js") && !strings.HasSuffix(testFile, ".spec.js") &&
 			!strings.HasSuffix(testFile, ".cy.js") && !strings.HasSuffix(testFile, ".cy.ts")) {
+			if matchedPhase != nil && !v.PhaseRequiresTestPlanBlock(*matchedPhase) {
+				return fmt.Errorf("TEST_PLAN.md row %s must name a real test file, or omit this row because phase %q declares no test files (tests are scheduled in other phases)", b.ReqID, phaseID)
+			}
 			return fmt.Errorf("TEST_PLAN.md row %s must name a real test file, not an implementation file or placeholder", b.ReqID)
 		}
 		files := v.RequiredFiles

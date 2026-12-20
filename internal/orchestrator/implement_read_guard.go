@@ -45,9 +45,19 @@ func extractReadPathFromSegment(segment, layoutRoot string) string {
 		if rest == "" {
 			return ""
 		}
-		// First path token (skip flags, stop at pipes/redirects).
+		// First path token (skip flags and head/tail count arguments, stop at pipes/redirects).
+		takesCountArg := prefix == "head " || prefix == "tail "
 		fields := strings.Fields(rest)
+		skipNext := false
 		for _, field := range fields {
+			if skipNext {
+				skipNext = false
+				continue
+			}
+			if takesCountArg && (field == "-n" || field == "-c" || field == "--lines" || field == "--bytes") {
+				skipNext = true
+				continue
+			}
 			if strings.HasPrefix(field, "-") {
 				continue
 			}
@@ -63,13 +73,16 @@ func extractReadPathFromSegment(segment, layoutRoot string) string {
 
 func normalizeImplementReadPath(raw, layoutRoot string) string {
 	raw = filepath.ToSlash(strings.Trim(raw, `"'`))
+	raw = strings.TrimPrefix(raw, "./")
 	if raw == "" || strings.Contains(raw, "..") {
 		return ""
 	}
 	layoutRoot = strings.Trim(layoutRoot, "/")
 	if layoutRoot != "" && !strings.HasPrefix(raw, layoutRoot+"/") {
-		if idx := strings.Index(raw, layoutRoot+"/"); idx >= 0 {
-			raw = raw[idx:]
+		if idx := strings.Index(raw, "/mayor/rig/"+layoutRoot+"/"); idx >= 0 {
+			raw = raw[idx+len("/mayor/rig/"):]
+		} else if strings.HasPrefix(raw, "mayor/rig/"+layoutRoot+"/") {
+			raw = raw[len("mayor/rig/"):]
 		} else if !strings.Contains(raw, "/") && strings.HasSuffix(raw, ".go") {
 			// bare filename under layout — skip ambiguous reads
 			return ""
@@ -96,6 +109,18 @@ func ValidateImplementReadMissingFile(townRoot, rig, activeBead, activeBeadPath,
 	}
 	if isImplementPlanningDocPath(relPath) {
 		return nil
+	}
+	if strings.ContainsAny(relPath, "*?[") {
+		if matches, err := filepath.Glob(mayorRigAbsPath(townRoot, rig, relPath)); err == nil && len(matches) > 0 {
+			return nil
+		}
+		layout := strings.Trim(filepath.ToSlash(strings.TrimSpace(v.LayoutRoot)), "/")
+		if layout != "" && strings.HasPrefix(relPath, layout+"/") {
+			flatRel := strings.TrimPrefix(relPath, layout+"/")
+			if matches, err := filepath.Glob(mayorRigAbsPath(townRoot, rig, flatRel)); err == nil && len(matches) > 0 {
+				return nil
+			}
+		}
 	}
 	if _, exists, err := ImplementFileOnDisk(townRoot, rig, relPath, v.LayoutRoot); err != nil || exists {
 		return err
@@ -154,13 +179,23 @@ func ImplementMissingFileReadNudge(townRoot, rig, activeBead, activeBeadPath, re
 		}
 	}
 
+	// If the requested path does not exist literally (e.g. web/index.html) but
+	// matches a required file from an earlier or active phase that already exists
+	// on disk (e.g. web/templates/index.html), point directly to the real path.
+	if existing := existingPhasePathsForMissingRead(townRoot, rig, relPath, v); len(existing) > 0 {
+		b.WriteString("Matching file(s) already exist on disk at: `")
+		b.WriteString(strings.Join(existing, "`, `"))
+		b.WriteString("`. Read the exact path instead.\n")
+		return strings.TrimSpace(b.String())
+	}
+
 	// The path often belongs to a future delivery phase (e.g. cmd/server/main.go in
 	// server-and-main while backend-core is active) — say so instead of a generic nudge,
 	// so the polecat stops probing files its current phase does not own.
 	if later := laterDeliveryPhaseIDsForPath(v, relPath); len(later) > 0 {
 		b.WriteString("This file is planned for the **later delivery phase** `")
 		b.WriteString(strings.Join(later, "`, `"))
-		b.WriteString("`) — it is created when that phase starts. Work your active-phase beads now.\n")
+		b.WriteString("` — it is created when that phase starts. Work your active-phase beads now.\n")
 		return strings.TrimSpace(b.String())
 	}
 
@@ -168,17 +203,70 @@ func ImplementMissingFileReadNudge(townRoot, rig, activeBead, activeBeadPath, re
 	return strings.TrimSpace(b.String())
 }
 
-// laterDeliveryPhaseIDsForPath returns non-active phase IDs whose required_files
-// contain relPath (" (planned)" suffixes tolerated).
+// existingPhasePathsForMissingRead returns required_files from earlier or active
+// phases that match relPath and already exist on disk.
+func existingPhasePathsForMissingRead(townRoot, rig, relPath string, v WorkflowValidation) []string {
+	relPath = filepath.ToSlash(strings.TrimSpace(relPath))
+	if relPath == "" {
+		return nil
+	}
+	var candidates []string
+	if len(v.DeliveryPhases) > 0 {
+		active := v.ActivePhaseID()
+		activeIdx := -1
+		for i, p := range v.DeliveryPhases {
+			if p.ID == active {
+				activeIdx = i
+				break
+			}
+		}
+		limit := len(v.DeliveryPhases)
+		if activeIdx >= 0 {
+			limit = activeIdx + 1
+		}
+		for i := 0; i < limit; i++ {
+			candidates = append(candidates, v.DeliveryPhases[i].RequiredFiles...)
+		}
+	} else {
+		candidates = append(candidates, v.RequiredFiles...)
+	}
+	var found []string
+	for _, f := range candidates {
+		f = filepath.ToSlash(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(f), " (planned)")))
+		if f == "" {
+			continue
+		}
+		if pathMatchesRequired(relPath, []string{f}) || pathMatchesRequired(f, []string{relPath}) {
+			if _, exists, err := ImplementFileOnDisk(townRoot, rig, f, v.LayoutRoot); err == nil && exists {
+				found = appendUniqueString(found, f)
+			}
+		}
+	}
+	return found
+}
+
+// laterDeliveryPhaseIDsForPath returns strictly future phase IDs (ordered after
+// the active phase) whose required_files contain relPath (" (planned)" suffixes tolerated).
 func laterDeliveryPhaseIDsForPath(v WorkflowValidation, relPath string) []string {
 	active := v.ActivePhaseID()
 	relPath = filepath.ToSlash(strings.TrimSpace(relPath))
 	if relPath == "" || len(v.DeliveryPhases) == 0 {
 		return nil
 	}
+	activeIdx := -1
+	for i, p := range v.DeliveryPhases {
+		if p.ID == active {
+			activeIdx = i
+			break
+		}
+	}
+	if activeIdx < 0 {
+		return nil
+	}
 	var ids []string
-	for _, p := range v.DeliveryPhases {
-		if p.ID == "" || p.ID == active {
+	for i := activeIdx + 1; i < len(v.DeliveryPhases); i++ {
+		p := v.DeliveryPhases[i]
+		if p.ID == "" {
 			continue
 		}
 		for _, f := range p.RequiredFiles {

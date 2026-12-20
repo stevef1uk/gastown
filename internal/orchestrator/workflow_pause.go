@@ -114,6 +114,8 @@ func (m *Manager) ResumeWorkflow(workflowID string) error {
 	inst.ReviewEscalations = nil
 	inst.ReviewRecoveryBudgetStarted = nil
 	inst.VerificationErrors = nil
+	inst.TruncationErrors = nil
+	inst.PhaseRewinds = nil
 	if err := m.persistLocked(); err != nil {
 		return fmt.Errorf("persist instances: %w", err)
 	}

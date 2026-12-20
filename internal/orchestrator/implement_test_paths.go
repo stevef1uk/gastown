@@ -378,6 +378,22 @@ func AllowedCorrelatedPackageImplementWrite(activePath, writtenPath string, v Wo
 		return false
 	}
 
+	// Active bead is a production Go file extending another production Go file
+	// in the same package from an EARLIER (completed) delivery phase (e.g. a
+	// later phase adds methods to an existing interface and its sibling
+	// implementations in the same package). Same-phase files keep their own
+	// beads, and future-phase files remain blocked.
+	if v.HasPhasedDelivery() &&
+		!IsTestImplementPath(activePath) && !IsTestImplementPath(writtenPath) &&
+		WorkflowUsesGo(v) && sameGoImplementPackage(activePath, writtenPath, v.LayoutRoot) &&
+		productionGoPathInRequiredFiles(writtenPath, v) {
+		writtenIdx := v.FindDeliveryPhaseForFile(writtenPath)
+		activeIdx := v.ActivePhaseIndex()
+		if writtenIdx >= 0 && activeIdx > 0 && writtenIdx < activeIdx {
+			return true
+		}
+	}
+
 	return false
 }
 

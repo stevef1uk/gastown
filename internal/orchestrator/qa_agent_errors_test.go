@@ -13,6 +13,9 @@ func TestIsQAAgentShellError(t *testing.T) {
 	}{
 		{"exit status 2, can't cd to linkshelf", true},
 		{"command not found", true},
+		{"unexpected EOF while looking for matching `\"'", true},
+		{"/bin/sh: ]minimax[: No such file or directory", true},
+		{"sh: syntax error: unexpected end of file", true},
 		{"missing handler for /api/links", false},
 		{"404 on GET /api/links", false},
 	}
@@ -33,9 +36,9 @@ func TestQAFailureRequiresImplementationRework_excludesShellError(t *testing.T) 
 func TestPrepareQAReviewToImplementationFeedback_shellError(t *testing.T) {
 	t.Parallel()
 	v := WorkflowValidation{
-		LayoutRoot:      "linkshelf",
-		QAVerifyCommand: "cd linkshelf && go mod download",
-		RequiredFiles:   []string{"linkshelf/go.mod"},
+		LayoutRoot:         "linkshelf",
+		QAVerifyCommand:    "cd linkshelf && go mod download",
+		RequiredFiles:      []string{"linkshelf/go.mod"},
 		ActivePhaseIDField: "go-module",
 		DeliveryPhases: []DeliveryPhase{
 			{ID: "go-module", RequiredFiles: []string{"linkshelf/go.mod"}, QAVerifyCommand: "cd linkshelf && go mod download"},

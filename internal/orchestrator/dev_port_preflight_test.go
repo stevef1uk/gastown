@@ -230,3 +230,31 @@ func TestDevPortComposeDoesNotHideVisibleForeignProcess(t *testing.T) {
 		t.Fatal("Docker labels hid a visible foreign host listener")
 	}
 }
+
+func TestClassifyPortCWD_singleLookupConsistency(t *testing.T) {
+	t.Parallel()
+	rigRoot := filepath.Join(t.TempDir(), "tasks", "mayor", "rig")
+	subDir := filepath.Join(rigRoot, "taskboard")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(rigRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+
+	// Process inside rigRoot/taskboard must never be classified as foreign.
+	if owner, foreign := classifyPortCWD("60432", subDir, resolvedRoot); foreign || owner != "" {
+		t.Fatalf("rig-local cwd misclassified as foreign: owner=%q foreign=%v", owner, foreign)
+	}
+	// Process outside rigRoot must be reported as foreign with its cwd.
+	if owner, foreign := classifyPortCWD("99999", outside, resolvedRoot); !foreign || !strings.Contains(owner, "pid 99999 cwd="+outside) {
+		t.Fatalf("expected foreign owner description, got owner=%q foreign=%v", owner, foreign)
+	}
+	// parseLsofCWD extracts the cwd line from `lsof -Fn` output.
+	lsofOut := []byte("p60432\nfcwd\nn" + subDir + "\n")
+	if got := parseLsofCWD(lsofOut); got != subDir {
+		t.Fatalf("parseLsofCWD = %q, want %q", got, subDir)
+	}
+}

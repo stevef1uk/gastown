@@ -35,6 +35,10 @@ func looksLikeForeignBeadIssueID(id string) bool {
 	if !looksLikeBeadIssueID(id) {
 		return false
 	}
+	lower := strings.ToLower(id)
+	if len(lower) == 0 || lower[0] < 'a' || lower[0] > 'z' {
+		return false
+	}
 	return strings.ContainsAny(id, "0123456789")
 }
 
@@ -180,8 +184,14 @@ func ValidateSummaryBeadIDs(summary string, known map[string]bool, rigPrefix str
 
 	// Secondary pass: foreign-prefix tokens that look like bead short-codes.
 	if rigPrefix != "" {
-		for _, m := range summaryBeadIDRE.FindAllStringSubmatch(summary, -1) {
-			id := strings.ToLower(m[1])
+		for _, idx := range summaryBeadIDRE.FindAllStringSubmatchIndex(summary, -1) {
+			start, end := idx[2], idx[3]
+			// Skip interior slices of multi-segment hyphenated slugs such as
+			// "phase-2b-ux" where \b matches after the first hyphen.
+			if (start > 0 && summary[start-1] == '-') || (end < len(summary) && summary[end] == '-') {
+				continue
+			}
+			id := strings.ToLower(summary[start:end])
 			if seen[id] || isIgnoredSummaryToken(id) || summaryMentionsBeadPattern(summary, id) {
 				continue
 			}

@@ -18,6 +18,10 @@ type DependencyBlock struct {
 	Evidence   string `json:"evidence"`
 }
 
+type dependencyReportPayload struct {
+	Dependency *DependencyBlock `json:"dependency"`
+}
+
 func activePhaseOwnsDependencyPath(v WorkflowValidation, file string) bool {
 	phase, ok := v.ActivePhase()
 	return ok && containsString(phase.RequiredFiles, file)
@@ -349,11 +353,49 @@ func dependencyRepairFeedback(problems []string) string {
 	return "Delivery dependency plan is not buildable:\n- " + strings.Join(problems, "\n- ") + "\n\nAmend the single canonical delivery_phases block in architecture.md: move prerequisites earlier, move dependent work later, or merge coupled phases. Update file_dependencies, depends_on and qa_verify_command together. Preserve existing implementation, tests, databases, real bead IDs and unaffected completed phases. Do not merely retry the failing build. Planning sync will refresh beads and plan.md; regenerate and review the test plan before resuming Polecat."
 }
 
+func normalizeDependencyPath(raw string, allowed map[string]bool) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := path.Clean(filepath.ToSlash(trimmed))
+	if allowed[cleaned] {
+		return cleaned
+	}
+	for _, token := range dependencyTokenRE.FindAllString(trimmed, -1) {
+		candidate := path.Clean(filepath.ToSlash(strings.Trim(token, "`\"'(),;")))
+		if allowed[candidate] {
+			return candidate
+		}
+	}
+	return cleaned
+}
+
 func dependencyReportProblem(v WorkflowValidation, summary string) (string, error) {
 	var block DependencyBlock
-	if err := json.Unmarshal([]byte(summary), &block); err != nil {
-		return "", fmt.Errorf("dependency_blocked requires a structured dependency report: %w", err)
+	if err := json.Unmarshal([]byte(summary), &block); err != nil || strings.TrimSpace(block.Consumer) == "" || strings.TrimSpace(block.Dependency) == "" {
+		var payload dependencyReportPayload
+		if err2 := json.Unmarshal([]byte(summary), &payload); err2 != nil || payload.Dependency == nil {
+			if err != nil {
+				return "", fmt.Errorf("dependency_blocked requires a structured dependency report: %w", err)
+			}
+			return "", fmt.Errorf("dependency_blocked requires a structured dependency report with consumer/dependency/evidence")
+		}
+		block = *payload.Dependency
 	}
+	if active, ok := v.ActivePhase(); ok {
+		activeOwned := map[string]bool{}
+		for _, file := range active.RequiredFiles {
+			activeOwned[path.Clean(filepath.ToSlash(file))] = true
+		}
+		block.Consumer = normalizeDependencyPath(block.Consumer, activeOwned)
+	}
+	owners := dependencyOwners(v)
+	known := map[string]bool{}
+	for file := range owners {
+		known[file] = true
+	}
+	block.Dependency = normalizeDependencyPath(block.Dependency, known)
 	if err := ValidateDependencyBlock(v, block); err != nil {
 		return "", err
 	}

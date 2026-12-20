@@ -503,10 +503,18 @@ func runMayorWorkflowReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if workflowResetTo == "planning" || workflowResetTo == "design" || workflowResetTo == "kickoff" {
+	if workflowResetTo == "design" || workflowResetTo == "kickoff" {
 		if statuses, _ := orchestrator.GetWorkflowStatuses(townRoot, workflowID); len(statuses) > 0 {
 			if rig := strings.TrimSpace(statuses[0].Variables["rig"]); rig != "" {
 				os.Remove(filepath.Join(townRoot, rig, "mayor", "rig", ".gastown", "workflow-profile.json"))
+				os.Remove(filepath.Join(townRoot, rig, "mayor", "rig", ".gastown", "code-cache", workflowID+".json"))
+			}
+		}
+	} else if workflowResetTo == "planning" {
+		// Preserve workflow-profile.json (and its active_phase_id / delivery_phases)
+		// when rewinding to planning; only clear the stale code-cache.
+		if statuses, _ := orchestrator.GetWorkflowStatuses(townRoot, workflowID); len(statuses) > 0 {
+			if rig := strings.TrimSpace(statuses[0].Variables["rig"]); rig != "" {
 				os.Remove(filepath.Join(townRoot, rig, "mayor", "rig", ".gastown", "code-cache", workflowID+".json"))
 			}
 		}

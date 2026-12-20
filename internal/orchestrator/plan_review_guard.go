@@ -81,7 +81,48 @@ func PlanReviewSpuriousFailureReason(townRoot, rig, summary string, v WorkflowVa
 			return "Implement beads exist for every active-phase required_files path (open, in_progress, or closed with green artifacts). Re-run `bd list --status=open,in_progress,closed` — do not fail for a missing bead."
 		}
 	}
+	if planReviewSummaryClaimsDuplicateImplementBead(lower) {
+		hasDupes, err := hasDuplicateCanonicalImplementBeads(townRoot, rig, v)
+		if err == nil && !hasDupes {
+			return "No duplicate canonical implement beads exist — closed beads labeled `gt:implement-superseded:<canonical-id>` are already deduplicated historical audit records and must not be flagged as duplicates."
+		}
+	}
 	return ""
+}
+
+func planReviewSummaryClaimsDuplicateImplementBead(lower string) bool {
+	return strings.Contains(lower, "duplicate implementation bead") ||
+		strings.Contains(lower, "duplicate canonical") ||
+		strings.Contains(lower, "duplicate bead") ||
+		strings.Contains(lower, "superseded duplicate")
+}
+
+func hasDuplicateCanonicalImplementBeads(townRoot, rig string, v WorkflowValidation) (bool, error) {
+	v = v.ForActivePhase()
+	owners := map[string]map[string]bool{}
+	for _, status := range []string{"open", "in_progress", "closed"} {
+		rows, err := listImplementBeadsForGuard(townRoot, rig, v, status)
+		if err != nil {
+			return false, err
+		}
+		for _, b := range rows {
+			path := NormalizePlannerBeadPath(ExtractPathFromBeadTitle(b.Title, v.BeadTitleContains), v.LayoutRoot, rig)
+			if path == "" {
+				continue
+			}
+			if len(v.RequiredFiles) > 0 && !pathMatchesRequiredForProfile(path, v.RequiredFiles, v) {
+				continue
+			}
+			if owners[path] == nil {
+				owners[path] = map[string]bool{}
+			}
+			owners[path][b.ID] = true
+			if len(owners[path]) > 1 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func planReviewSummaryClaimsMissingImplementBead(lower string) bool {

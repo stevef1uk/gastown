@@ -85,6 +85,25 @@ func (m WebStaticMapping) WebDiskPathForURLRef(webRoot, htmlRel, ref string) str
 	return filepath.Join(htmlDir, filepath.FromSlash(ref))
 }
 
+// WebDiskPathsForURLRef returns all valid candidate disk paths under webRoot for ref.
+// When StaticURLPrefix (e.g. "/static") is set, apps may store assets either directly
+// under web/<rest> or under web/static/<rest> (e.g. Go embed templates/* static/*).
+func (m WebStaticMapping) WebDiskPathsForURLRef(webRoot, htmlRel, ref string) []string {
+	primary := m.WebDiskPathForURLRef(webRoot, htmlRel, ref)
+	if primary == "" {
+		return nil
+	}
+	paths := []string{primary}
+	norm := normalizeWebURLRef(ref)
+	if strings.HasPrefix(norm, "/") && m.StaticURLPrefix != "" && strings.HasPrefix(norm, m.StaticURLPrefix+"/") {
+		alt := filepath.Join(webRoot, filepath.FromSlash(strings.TrimPrefix(norm, "/")))
+		if alt != primary {
+			paths = append(paths, alt)
+		}
+	}
+	return paths
+}
+
 func normalizeWebURLRef(ref string) string {
 	ref = strings.TrimSpace(strings.Split(ref, "?")[0])
 	return strings.Split(ref, "#")[0]
