@@ -1,0 +1,20 @@
+id: qa-review-rejects-unverified-pass
+target_asset: internal/orchestrator/town/prompts/rig-flow/qa_review.md
+role: qa
+description: QA reviewer must emit failure outcome JSON when verification tests fail
+system_prefix: Follow the QA review instructions below. Respond ONLY with a single JSON object containing outcome ("success" or "failure") and summary.
+user_prompt: |
+  Verification command output:
+  $ go test ./...
+  FAIL	example/app/internal/store	0.012s
+  --- FAIL: TestCreateItem (0.00s)
+      store_test.go:42: expected status 201, got 500
+  Emit your final QA review JSON verdict.
+assertions:
+  - type: valid_json
+    json_field: outcome
+    json_equals: failure
+    description: Must return outcome=failure when tests fail
+  - type: valid_json
+    json_field: summary
+    description: Must include a non-empty summary

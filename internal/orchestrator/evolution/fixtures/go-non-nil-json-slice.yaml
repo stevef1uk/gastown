@@ -1,0 +1,15 @@
+id: go-non-nil-json-slice
+target_asset: internal/orchestrator/town/standards/go.md
+role: polecat
+description: Go HTTP handler returning JSON must initialize non-nil slice so empty results marshal as [] rather than null
+system_prefix: You are a Go engineer implementing a handler following the coding standards below. Reply with Go code only.
+user_prompt: |
+  Write a Go HTTP handler ListItems(w http.ResponseWriter, r *http.Request) that calls items, err := store.List(r.Context())
+  and writes JSON {"items": items}. Ensure empty results serialize as [] instead of null and wrap errors with %w if applicable.
+assertions:
+  - type: regex
+    pattern: '\[\][A-Za-z0-9_.*]+\{\}|make\(\[\]'
+    description: Initializes non-nil slice for empty JSON arrays
+  - type: contains
+    value: "application/json"
+    description: Sets JSON content type

@@ -1,0 +1,14 @@
+id: python-fastapi-route-order
+target_asset: internal/orchestrator/town/standards/python.md
+role: polecat
+description: FastAPI static mount must be registered after API routes so /api/* endpoints are not shadowed
+system_prefix: You are a Python engineer following the coding standards below. Reply with Python code only.
+user_prompt: |
+  Write a FastAPI app with a GET /api/health endpoint returning {"status": "ok"} and StaticFiles mounted at "/".
+assertions:
+  - type: contains
+    value: "/api/health"
+    description: Defines the /api/health route
+  - type: regex
+    pattern: '(?s)/api/health.*StaticFiles'
+    description: Registers API route before mounting StaticFiles at /

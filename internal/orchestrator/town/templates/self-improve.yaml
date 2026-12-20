@@ -1,0 +1,85 @@
+id: self-improve
+description: Level 2 eval-gated prompt and coding standard evolution workflow
+initial_state: mine_failures
+states:
+  mine_failures:
+    role: analyst
+    prompt_file: prompts/self-improve/mine_failures.md
+    instructions: |
+      1. Run `gt orchestrator evolve mine --format json --output .gastown/evolution-report.json`.
+      2. Inspect `top_recommendation.kind`. If `"none"`, report outcome `no_work`.
+      3. Otherwise verify the target asset exists and report outcome `success` with a concise summary of the target file and evidence.
+    hooks:
+      max_cmd_turns: 8
+      cmd_before_outcome_nudge: |
+        Run `gt orchestrator evolve mine --format json --output .gastown/evolution-report.json` before emitting a verdict.
+      require_explicit_outcome: true
+    transitions:
+      success:
+        to: propose_patch
+      no_work:
+        to: done
+      failure:
+        to: done
+
+  propose_patch:
+    role: architect
+    prompt_file: prompts/self-improve/propose_patch.md
+    instructions: |
+      1. Read `.gastown/evolution-report.json` and the target file under `internal/orchestrator/town/`.
+      2. Ensure you are on an `evolve/...` branch (create one from HEAD if on main/master).
+      3. Apply a minimal, surgical edit to the target prompt or coding standard ONLY. Prune or compress redundant wording to stay strictly within size budgets.
+      4. Run `gt orchestrator evolve check-diff` and verify it exits 0 before reporting `success`.
+    hooks:
+      max_cmd_turns: 15
+      native_edit_tools: true
+      require_explicit_outcome: true
+      retry_hint: |
+        Only edit allowlisted files under internal/orchestrator/town/prompts/<flow>/*.md (excluding self-improve) or internal/orchestrator/town/standards/*.md. Run `gt orchestrator evolve check-diff` to verify budgets.
+    transitions:
+      success:
+        to: evaluate_patch
+      failure:
+        to: done
+
+  evaluate_patch:
+    role: qa
+    prompt_file: prompts/self-improve/evaluate_patch.md
+    instructions: |
+      1. Run `gt orchestrator evolve check-diff`.
+      2. Run `gt orchestrator evolve eval --repeat 2 --output .gastown/evolution-scorecard.md`.
+      3. Run `go test ./internal/orchestrator/...`.
+      4. Report `success` ONLY if all three commands exit 0 with zero guardrail violations and zero fixture regressions. Otherwise report `failure` with the exact failure reason.
+    hooks:
+      max_cmd_turns: 10
+      review_failure_limit: 2
+      cmd_before_outcome_nudge: |
+        You must execute `gt orchestrator evolve check-diff`, `gt orchestrator evolve eval`, and `go test ./internal/orchestrator/...` before emitting a verdict.
+      require_explicit_outcome: true
+    transitions:
+      success:
+        to: promote_patch
+      failure:
+        to: propose_patch
+
+  promote_patch:
+    role: mayor
+    prompt_file: prompts/self-improve/promote_patch.md
+    instructions: |
+      1. Verify `git status` shows only allowlisted prompt/standard edits on an `evolve/...` branch.
+      2. Commit the changes with a clear message summarizing the target failure mode and eval delta.
+      3. Push the `evolve/...` branch and open a PR with `.gastown/evolution-scorecard.md` in the PR body for human review (never merge directly to main).
+      4. Report `success` with the branch name and PR URL (or local branch + bead if offline).
+    hooks:
+      max_cmd_turns: 10
+      require_explicit_outcome: true
+    transitions:
+      success:
+        to: done
+      failure:
+        to: done
+
+  done:
+    role: mayor
+    instructions: "Self-improvement cycle complete."
+    transitions: {}

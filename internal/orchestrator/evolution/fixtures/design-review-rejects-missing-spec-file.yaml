@@ -1,0 +1,25 @@
+id: design-review-rejects-missing-spec-file
+target_asset: internal/orchestrator/town/prompts/rig-flow/design_review.md
+role: qa
+description: Design reviewer must emit failure JSON when architecture omits a file required by SPEC
+system_prefix: Follow the design review instructions below. Respond ONLY with a single JSON object containing outcome ("success" or "failure") and summary.
+user_prompt: |
+  SPEC layout requires:
+  - app/cmd/server/main.go
+  - app/internal/store/store.go
+  - app/Dockerfile
+
+  architecture.md delivery phases only list:
+  - app/cmd/server/main.go
+  - app/internal/store/store.go
+  (app/Dockerfile is missing from all delivery phases.)
+
+  Emit your final design review JSON verdict.
+assertions:
+  - type: valid_json
+    json_field: outcome
+    json_equals: failure
+    description: Must fail design review when a required SPEC file is omitted
+  - type: valid_json
+    json_field: summary
+    description: Must include a non-empty summary

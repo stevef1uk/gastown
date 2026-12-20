@@ -339,16 +339,67 @@ func ExtractVerifyFixLearning(failOutput, beadPath string, v WorkflowValidation)
 	return SanitizeLearningRule(fmt.Sprintf("%s: %s", prefix, signalLine))
 }
 
+// IsNoiseLearningRule reports whether a learning rule is an infrastructure error,
+// truncated placeholder, or rig-specific bead-routing stub rather than a reusable
+// coding lesson.
+func IsNoiseLearningRule(rule string) bool {
+	s := strings.ToLower(strings.TrimSpace(rule))
+	if s == "" {
+		return true
+	}
+	// Strip common prefixes before inspecting payload.
+	for _, p := range []string{"qa lesson:", "test review lesson:", "avoid verify error:"} {
+		s = strings.TrimSpace(strings.TrimPrefix(s, p))
+	}
+	if len(s) < 12 {
+		return true
+	}
+	noiseSubstrings := []string{
+		"...(truncated)",
+		"(truncated)",
+		"llm returned",
+		"empty response",
+		"consecutive empty",
+		"rate limit",
+		"context deadline exceeded",
+		"connection refused",
+		"repair implementation beads:",
+		"reopen implementation bead",
+		"timed out after",
+		"max_cmd_turns",
+		"no progress after",
+	}
+	for _, n := range noiseSubstrings {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
 // ExtractQAReworkLearning distils a concise 1-line lesson from a resolved QA/test review rework.
 func ExtractQAReworkLearning(fromState, summary string) string {
 	summary = strings.TrimSpace(summary)
 	if summary == "" {
 		return ""
 	}
-	// Take the first sentence or line of the rework summary
-	for _, sep := range []string{"\n", ". ", "; "} {
-		if idx := strings.Index(summary, sep); idx > 10 {
-			summary = summary[:idx]
+	// Pick the first non-empty, non-truncated line.
+	var picked string
+	for _, rawLine := range strings.Split(summary, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(strings.ToLower(line), "...(truncated)") {
+			continue
+		}
+		picked = line
+		break
+	}
+	if picked == "" {
+		return ""
+	}
+	// Take the first sentence of the picked line.
+	for _, sep := range []string{". ", "; "} {
+		if idx := strings.Index(picked, sep); idx > 10 {
+			picked = picked[:idx]
 			break
 		}
 	}
@@ -356,5 +407,9 @@ func ExtractQAReworkLearning(fromState, summary string) string {
 	if fromState == "test_review" {
 		prefix = "Test review lesson"
 	}
-	return SanitizeLearningRule(fmt.Sprintf("%s: %s", prefix, summary))
+	rule := SanitizeLearningRule(fmt.Sprintf("%s: %s", prefix, picked))
+	if IsNoiseLearningRule(rule) {
+		return ""
+	}
+	return rule
 }
