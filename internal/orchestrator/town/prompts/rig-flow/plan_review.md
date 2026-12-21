@@ -82,8 +82,9 @@ Planner. Do not send plan-only defects to the Architect.
     - If `required_files` has **no** test files listed, plan must **not** mandate httptest, eslint, or "every bead must have unit tests".
     - When tests are in profile, plan acceptance bullets may name them; otherwise defer to SPEC optional tests.
     - The active phase requires `{{phase_qa_verify_command}}`. Inspect the plan's verification commands without executing them. A backend build cannot verify browser tests, static assets, or client behavior. Reject a plan that replaces the phase's required checks with an unrelated build or omits the phase verification.
-    - Acceptance must describe the active phase's concrete behavior and assertions from SPEC/architecture. File existence and generic "per architecture" bullets alone do not establish behavioral coverage; return failure with the missing scenarios.
+    - Acceptance should summarize the active phase's concrete behavior rather than consisting solely of "file exists" or "per architecture" stubs. **Do NOT reject `plan.md` for omitting individual test sub-scenarios or detailed assertions** when the phase already has real behavioral acceptance bullets — detailed scenario-by-scenario test coverage is owned by `TEST_PLAN.md` in the next step (`test_plan` / `test_plan_review`).
     - Reject acceptance criteria that require later-phase behavior now, including when a later phase extends a file already owned by the active phase.
+    - **Authoritative active-phase file list:** The active workflow profile (`required_files`) was already approved in `design_review`. Never fail `plan_review` by asking the Planner to edit `SPEC.md` (Planner cannot modify `SPEC.md`), and do not reject helper modules that are present in both `architecture.md` and the active workflow profile.
 
 6. **Integration contract (active phase only)**
    - Follow **Integration contract (this phase)** above — not `all_required_files` or later delivery phases.
