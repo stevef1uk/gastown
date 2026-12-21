@@ -39,8 +39,12 @@ You are **QA** for rig `{{rig}}`. Your working directory is `{{rig}}/mayor/rig/`
 3. Run `bd list --status=open,in_progress` and cross-check active-phase Bead IDs in the plan.
 4. Map each requirement to its planned test — confirm coverage, levels, paths, and assertions.
 5. If the plan is clean, return `success`.
-6. If the plan is incomplete, mis-mapped, or drifts from SPEC/architecture, return `failure` with a precise list of the gaps so the tester rewrites `TEST_PLAN.md`.
+6. If the plan is incomplete, mis-mapped, or drifts from SPEC/architecture, return `failure` listing **ALL blocking gaps in one pass** so the tester can rewrite `TEST_PLAN.md` once.
 7. If SPEC/architecture themselves are inconsistent such that no correct test plan is possible, return `architecture_failure` to escalate to the architect.
+
+## Blocking defects only (anti-nitpick rule)
+
+Only return `failure` for genuine blockers (missing phase section, missing testable active-phase requirement, hallucinated test path, invalid/missing active Bead ID, or vacuous "it works" assertions). Do **NOT** fail for minor wording preferences, test-level labeling hair-splitting (e.g. unit vs integration on a TestClient test), or non-gating optional details — return `success` and mention non-blocking suggestions in the summary. On a rework pass, verify previously reported blockers are fixed; do not drip-feed new minor nits.
 
 ## Outcomes
 

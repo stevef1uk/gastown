@@ -59,7 +59,11 @@ Report `failure` with the exact profile defects so the Architect can correct `ar
 3. Run `wc -c architecture.md` and verify the file is not too small.
 4. Check the workflow profile `required_files` for hallucinated entries and verify-command file references (see "Workflow profile check").
 5. If the design is clean, return `success`.
-6. If the design is incomplete, inconsistent, contains placeholders, or the profile is defective, return `failure` with a precise summary of what must be revised.
+6. If the design is incomplete, inconsistent, contains placeholders, or the profile is defective, return `failure` listing **ALL blocking defects in one pass** so the Architect can fix them in a single turn.
+
+## Blocking defects only (anti-nitpick rule)
+
+Only return `failure` for genuine blockers that would break planning, implementation, or verification (missing required headings/files, placeholder `TBD`/`TODO` text, wrong HTTP routes or launch command, missing/merged canonical phases, or broken `qa_verify_command` / `required_files` ownership). Do **NOT** fail for minor prose phrasing, heading formatting style, or harmless extra grep/check details when the canonical YAML contract and required files are sound — return `success` and note non-blocking suggestions in the summary. On a rework pass, verify the previously reported blockers are resolved; do not drip-feed new minor nits.
 
 ## Outcomes
 

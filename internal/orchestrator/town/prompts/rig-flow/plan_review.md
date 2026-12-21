@@ -107,11 +107,13 @@ Planner. Do not send plan-only defects to the Architect.
    CMD: wc -c {{rig}}/mayor/rig/plan.md
    ```
 
-4. On **failure**, name **concrete fixes** (wrong route, wrong symbol, missing bead path, duplicate bead ID, expand plan section) so the Planner can rework in one pass.
+4. On **failure**, name **ALL concrete blocking fixes in a single pass** (wrong route, wrong symbol, missing bead path, duplicate bead ID, broken verify command, dependency cycle) so the Planner can rework in one pass.
 
-5. On **success**, summary must state that the active phase's contracts, verification command, acceptance coverage, and beads were verified; mention HTTP/store/integration contracts only when applicable this phase. Mechanical artifact checks do not replace your review verdict.
+5. **Blocking defects only (anti-nitpick rule):** Only return `failure` when a defect would actually cause implementation or verification to fail (missing required file, wrong/duplicate bead ID, wrong HTTP route/store symbol, dependency cycle, future-phase prerequisite, or broken/missing phase verify command). Do **NOT** fail for minor prose wording, optional/non-breaking env vars in `.env.example`, harmless extra ordering edges between files in the same phase, or stylistic preferences — approve with `success` and mention any non-blocking observations in the summary. On a rework pass, verify that the previously reported blockers are fixed; do not invent new minor nits that were not blockers on the previous pass.
 
-6. **CRITICAL:** Do not emit JSON in the same message as `CMD:` lines. Wait for command output on the next turn before choosing outcome.
+6. On **success**, summary must state that the active phase's contracts, verification command, acceptance coverage, and beads were verified; mention HTTP/store/integration contracts only when applicable this phase. Mechanical artifact checks do not replace your review verdict.
+
+7. **CRITICAL:** Do not emit JSON in the same message as `CMD:` lines. Wait for command output on the next turn before choosing outcome.
 
 Example success (after CMDs ran, no integration contract this phase):
 `{"outcome":"success","summary":"Beads match required_files; plan.md meets the size requirement; active-phase SPEC, architecture, plan, acceptance, and dependency contracts agree"}`
