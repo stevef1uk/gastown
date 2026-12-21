@@ -2013,7 +2013,8 @@ func isArchitectureMDInPlaceEdit(lower string) bool {
 	}
 	if strings.Contains(lower, "sed ") || strings.Contains(lower, "sed\t") ||
 		strings.Contains(lower, "perl ") || strings.Contains(lower, "perl\t") ||
-		strings.Contains(lower, "awk ") || strings.Contains(lower, "tr ") {
+		strings.Contains(lower, "awk ") || strings.Contains(lower, "tr ") ||
+		strings.Contains(lower, "patch ") || strings.Contains(lower, "patch\t") {
 		return true
 	}
 	return false

@@ -1147,6 +1147,8 @@ func TestValidateDesignCommand_allowsArchitectureMDInPlaceEdit(t *testing.T) {
 		{"cd fin/mayor/rig && sed -i 's/`//g' architecture.md && wc -c architecture.md", true, ""},
 		{"cd fin/mayor/rig && sed -i 's/finally\\/backend\\/app\\/db/finally\\/backend\\/db/g' architecture.md", true, ""},
 		{"cd fin/mayor/rig && sed -i 's/use docker-compose.yml after cd finally/use layout-root-relative commands/' architecture.md", true, ""},
+		{"cd fin/mayor/rig && patch architecture.md /tmp/docker.patch", true, ""},
+		{"cd fin/mayor/rig && patch -p0 architecture.md <<'EOF'\n+CMD [\"uvicorn\", \"app.main:app\", \"--host\", \"0.0.0.0\", \"--port\", \"8010\"]\nEOF", true, ""},
 		{"cat fin/mayor/rig/architecture.md", true, ""},
 		{"cd fin/mayor/rig && python3 run.py", false, "must not run code"},
 		{"cd fin/mayor/rig && npm install", false, "must not run code"},
