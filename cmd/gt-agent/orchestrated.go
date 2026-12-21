@@ -579,6 +579,10 @@ func executeOrchestratedTask(ctx context.Context, client *llm.Client, townRoot, 
 					feedbackBuilder.WriteString("\n\n" + msg)
 					feedback = feedbackBuilder.String()
 					recordAttemptFeedback(msg + "\n")
+				} else if o == "verification_error" && turn < maxTurns {
+					orchestratedPrintf("[gt-agent] ignoring premature verification_error JSON emitted alongside CMD lines (turn %d/%d)\n", turn, maxTurns)
+					recordAttemptFeedback("Premature verification_error JSON ignored — command output was not yet available when you emitted it.\n")
+					feedback += "\n\nPremature verification_error JSON was emitted alongside CMD lines before command results were returned and was not accepted. Review the actual command output above and now send a JSON-only outcome."
 				} else if (o == "failure" || o == "fail") && turn < maxTurns && (turn <= 3 || runner.hooks.Artifacts == "implementation") && !runner.hooks.RequireExplicitOutcome {
 					orchestratedPrintf("[gt-agent] ignoring premature failure JSON (turn %d/%d); try to fix the issue first\n", turn, maxTurns)
 					recordAttemptFeedback("Failure JSON ignored on early turn. Review command output, try to fix the issue, then send failure if truly blocked.\n")

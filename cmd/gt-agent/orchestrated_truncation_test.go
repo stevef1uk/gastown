@@ -127,3 +127,48 @@ func TestQAExecution_TruncatedResponseReportsAccurateFailure(t *testing.T) {
 		t.Fatalf("truncation was misclassified: %q", summary)
 	}
 }
+
+func TestQAExecution_IgnoresPrematureVerificationErrorAlongsideCMD(t *testing.T) {
+	town := t.TempDir()
+	rig := "sample"
+	dir := rigMayorRigDir(town, rig)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SPEC.md"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	budgetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"accounted_cost_usd":0,"rig_accounted_cost_usd":0,"accounting":"no completed priced calls","dollar_coverage_complete":true}`))
+	}))
+	defer budgetServer.Close()
+	t.Setenv("GT_BUDGET_STATUS_URL", budgetServer.URL+"/api/budgets")
+
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var content string
+		if calls == 1 {
+			// Model emits both a CMD and a premature verification_error in turn 1
+			// before seeing the command output.
+			content = "CMD: echo VERIFY_OK\n\n{\"outcome\":\"verification_error\",\"summary\":\"no command output available\"}"
+		} else {
+			content = `{"outcome":"all_passed","summary":"Verified VERIFY_OK output cleanly."}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{
+				"message":       map[string]string{"content": content},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+
+	task := truncationTestTask(rig, 3, "")
+	task.AllowedOutcomes = []string{"all_passed", "failure", "verification_error"}
+	client := llm.NewClient(server.URL, "test", "qa", time.Second)
+	outcome, summary, _, err := executeOrchestratedTask(context.Background(), client, town, rig, "", task, nil)
+	if err != nil || outcome != "all_passed" || calls != 2 || !strings.Contains(summary, "VERIFY_OK") {
+		t.Fatalf("outcome=%q summary=%q calls=%d err=%v", outcome, summary, calls, err)
+	}
+}
