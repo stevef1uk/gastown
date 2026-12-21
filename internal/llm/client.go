@@ -297,21 +297,29 @@ func (c *Client) doRequestWithRetries(ctx context.Context, jsonData []byte, outp
 func (c *Client) CompleteMessages(ctx context.Context, messages []Message) (string, error) {
 	fmt.Printf("[llm] request start: model=%s messages=%d endpoint=%s\n", c.model, len(messages), c.endpoint)
 
-	maxTokens := 8192
+	// Default to unlimited (0 = omit max_tokens so the provider uses the model's
+	// full output window). Configurable per state via client.MaxTokens (hooks.max_tokens)
+	// or globally via LLM_MAX_TOKENS (positive int, or "0"/"unlimited"/"none").
+	maxTokens := 0
 	if c.MaxTokens > 0 {
 		maxTokens = c.MaxTokens
 	}
-	if envMax := os.Getenv("LLM_MAX_TOKENS"); envMax != "" {
-		if v, err := strconv.Atoi(envMax); err == nil && v > 0 {
+	if envMax := strings.TrimSpace(os.Getenv("LLM_MAX_TOKENS")); envMax != "" {
+		lower := strings.ToLower(envMax)
+		if lower == "0" || lower == "unlimited" || lower == "none" {
+			maxTokens = 0
+		} else if v, err := strconv.Atoi(envMax); err == nil && v > 0 {
 			maxTokens = v
 		}
 	}
 
 	reqBody := map[string]interface{}{
-		"model":      c.model,
-		"messages":   messages,
-		"stream":     false,
-		"max_tokens": maxTokens,
+		"model":    c.model,
+		"messages": messages,
+		"stream":   false,
+	}
+	if maxTokens > 0 {
+		reqBody["max_tokens"] = maxTokens
 	}
 
 	jsonData, err := json.Marshal(reqBody)
@@ -328,7 +336,11 @@ func (c *Client) CompleteMessages(ctx context.Context, messages []Message) (stri
 			c.TaskHeaders["X-GasTown-Workflow"], c.TaskHeaders["X-GasTown-Rig"], c.TaskHeaders["X-GasTown-State"], c.role, maxTokens, len(jsonData), len(messages), strings.Join(messageSizes, ","))
 	}
 
-	return c.doRequestWithRetries(ctx, jsonData, maxTokens)
+	admissionOutputBudget := maxTokens
+	if admissionOutputBudget <= 0 {
+		admissionOutputBudget = 8192
+	}
+	return c.doRequestWithRetries(ctx, jsonData, admissionOutputBudget)
 }
 
 func llmRetryAfter(raw string, now time.Time) time.Duration {

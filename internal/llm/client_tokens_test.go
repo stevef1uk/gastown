@@ -31,16 +31,19 @@ func completionServer(t *testing.T, capture func(map[string]any)) *httptest.Serv
 
 func TestCompleteMessages_QAUsesDefaultOutputBudget(t *testing.T) {
 	t.Setenv("LLM_MAX_TOKENS", "")
+	var hasMaxTokens bool
 	var got any
-	srv := completionServer(t, func(body map[string]any) { got = body["max_tokens"] })
+	srv := completionServer(t, func(body map[string]any) {
+		got, hasMaxTokens = body["max_tokens"]
+	})
 	defer srv.Close()
 
 	client := NewClient(srv.URL, "test", "qa", time.Second)
 	if _, err := client.CompleteMessages(context.Background(), []Message{{Role: "user", Content: "hi"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got != float64(8192) {
-		t.Fatalf("qa max_tokens = %v, want 8192", got)
+	if hasMaxTokens {
+		t.Fatalf("qa max_tokens = %v, want omitted (unlimited default)", got)
 	}
 }
 
@@ -73,6 +76,26 @@ func TestCompleteMessages_EnvMaxTokensTakesPrecedence(t *testing.T) {
 	}
 	if got != float64(4096) {
 		t.Fatalf("max_tokens = %v, want env override 4096", got)
+	}
+}
+
+func TestCompleteMessages_EnvMaxTokensUnlimitedOverridesClientCap(t *testing.T) {
+	for _, val := range []string{"0", "unlimited", "none"} {
+		t.Run(val, func(t *testing.T) {
+			t.Setenv("LLM_MAX_TOKENS", val)
+			var hasMaxTokens bool
+			srv := completionServer(t, func(body map[string]any) { _, hasMaxTokens = body["max_tokens"] })
+			defer srv.Close()
+
+			client := NewClient(srv.URL, "test", "qa", time.Second)
+			client.MaxTokens = 12000
+			if _, err := client.CompleteMessages(context.Background(), []Message{{Role: "user", Content: "hi"}}); err != nil {
+				t.Fatal(err)
+			}
+			if hasMaxTokens {
+				t.Fatalf("LLM_MAX_TOKENS=%q should omit max_tokens", val)
+			}
+		})
 	}
 }
 

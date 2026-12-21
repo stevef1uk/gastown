@@ -124,7 +124,7 @@ states:
       artifacts: design
       no_progress_limit: 3
       progress_files: [architecture.md]
-      max_tokens: 8192
+      max_tokens: 0 # 0 = unlimited (provider default); override here or via LLM_MAX_TOKENS
       truncation_nudge: |
         Your previous reply hit the model output token limit and was cut off. Do not reproduce the whole document in one reply.
         When architecture.md is missing, write a minimal skeleton first, then append or patch one section at a time with targeted
@@ -192,7 +192,7 @@ states:
       state_timeout_seconds: 1800
       on_timeout: [sync_planning_on_timeout]
       max_cmd_turns: 20
-      max_tokens: 16384
+      max_tokens: 0 # 0 = unlimited (provider default); override here or via LLM_MAX_TOKENS
       truncation_nudge: |
         Your previous reply hit the model output token limit and was cut off. Do not rewrite the whole plan.md in one reply.
         Amend it with targeted sed/patch commands (one CMD per line) limited to the review-named defects, e.g. the specific
@@ -441,7 +441,7 @@ states:
       # - Small context / local models (<=48k ctx, e.g. Inkling, local MoE): 15-20 (avoids attention degradation and prompt runaway)
       # - Large context / capable models (>=128k/200k ctx, e.g. Claude 3.5/3.7, DeepSeek-V3/R1, GPT-4o): 50-100
       max_cmd_turns: 80
-      max_tokens: 16384
+      max_tokens: 0 # 0 = unlimited (provider default); override here or via LLM_MAX_TOKENS
       review_failure_limit: 3
       review_recovery_state: review_recovery
       # execution_batch_size: number of closed beads before checkpointing and respawning with fresh turn-1 context.
@@ -604,7 +604,7 @@ states:
       cmd_timeout_seconds: 900
       append_go_compile_context: true
       max_cmd_turns: 24
-      max_tokens: 8192
+      max_tokens: 0 # 0 = unlimited (provider default); override here or via LLM_MAX_TOKENS
       truncation_nudge: |
         Your previous reply hit the model output token limit and was cut off. Return a compact but complete report:
         at most 8 findings, prioritize P0/P1 defects, and finish the JSON object. Each retained finding still needs

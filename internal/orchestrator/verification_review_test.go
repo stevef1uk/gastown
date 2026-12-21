@@ -482,8 +482,8 @@ func TestVerificationReviewWorkflowConfiguration(t *testing.T) {
 		if qa.Hooks.VerificationErrorLimit != 3 || qa.Transitions["verification_error"].To != "qa_review" || qa.Transitions["timeout"].To != "qa_review" || qa.Transitions["failure"].To != "implementation" {
 			t.Fatalf("%s: incorrect review routing: %+v", name, qa)
 		}
-		if qa.Hooks.MaxTokens != 8192 || strings.TrimSpace(qa.Hooks.TruncationNudge) == "" {
-			t.Fatalf("%s: QA output budget/truncation guidance missing: %+v", name, qa.Hooks)
+		if qa.Hooks.MaxTokens != 0 || strings.TrimSpace(qa.Hooks.TruncationNudge) == "" {
+			t.Fatalf("%s: QA output budget (want 0=unlimited default) or truncation guidance missing: %+v", name, qa.Hooks)
 		}
 	}
 }
@@ -499,8 +499,8 @@ func TestDesignOutputBudgetConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 		design := template.States["design"]
-		if design.Hooks.MaxTokens != 8192 || strings.TrimSpace(design.Hooks.TruncationNudge) == "" {
-			t.Fatalf("%s: design output budget/truncation guidance missing: %+v", name, design.Hooks)
+		if design.Hooks.MaxTokens != 0 || strings.TrimSpace(design.Hooks.TruncationNudge) == "" {
+			t.Fatalf("%s: design output budget (want 0=unlimited default) or truncation guidance missing: %+v", name, design.Hooks)
 		}
 		if design.Transitions["failure"].To != "design" {
 			t.Fatalf("%s: design failure must stay in design, got %q", name, design.Transitions["failure"].To)
