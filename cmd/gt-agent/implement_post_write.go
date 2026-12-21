@@ -155,7 +155,10 @@ func (r *stateRunner) runPostNativeWriteVerify(relPath string, sessionName strin
 		if !strings.HasSuffix(relPath, ".py") {
 			return
 		}
-		workDir := r.workDir()
+		workDir := mayorDir
+		if workDir == "" {
+			workDir = r.workDir()
+		}
 		verifyCmd := orchestrator.PythonImplementationVerifyCommandForBead(r.v, mayorDir, relPath)
 		if verifyCmd == "" {
 			r.cacheValidatedContent(relPath)
