@@ -315,7 +315,33 @@ func parseSpecLayoutTree(specText string) []string {
 		}
 		out = append(out, basePath+"/"+fileName)
 	}
-	return out
+	return filterRuntimeEnvWhenTemplatePresent(out)
+}
+
+// filterRuntimeEnvWhenTemplatePresent drops runtime secret files (.env,
+// .env.local) from parsed directory trees when the same directory also declares
+// a committed template (.env.example, .env.sample, .env.template). Otherwise
+// spec-index injects gitignored .env files into required_files.
+func filterRuntimeEnvWhenTemplatePresent(paths []string) []string {
+	hasTemplate := map[string]bool{}
+	for _, p := range paths {
+		base := strings.ToLower(filepath.Base(p))
+		if base == ".env.example" || base == ".env.sample" || base == ".env.template" {
+			hasTemplate[filepath.Dir(p)] = true
+		}
+	}
+	if len(hasTemplate) == 0 {
+		return paths
+	}
+	filtered := make([]string, 0, len(paths))
+	for _, p := range paths {
+		base := strings.ToLower(filepath.Base(p))
+		if (base == ".env" || base == ".env.local") && hasTemplate[filepath.Dir(p)] {
+			continue
+		}
+		filtered = append(filtered, p)
+	}
+	return filtered
 }
 
 // extractSpecDirPrefixes returns all directory prefixes defined in the SPEC layout

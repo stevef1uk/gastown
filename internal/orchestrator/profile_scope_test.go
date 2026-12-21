@@ -15,6 +15,21 @@ func TestDeclaredSpecPhaseHeadings(t *testing.T) {
 	}
 }
 
+func TestParseSpecLayoutTreeExcludesDotEnv(t *testing.T) {
+	spec := "# Product\n## Directory Structure\n```\nfinally/\n├── .env\n├── .env.local\n├── .env.example\n└── Dockerfile\n```\n"
+	paths := parseSpecLayoutTree(spec)
+	for _, forbidden := range []string{"finally/.env", "finally/.env.local"} {
+		if containsString(paths, forbidden) {
+			t.Fatalf("runtime secret file %q must not be extracted as deliverable: %v", forbidden, paths)
+		}
+	}
+	for _, want := range []string{"finally/.env.example", "finally/Dockerfile"} {
+		if !containsString(paths, want) {
+			t.Fatalf("expected deliverable %q in %v", want, paths)
+		}
+	}
+}
+
 func TestProfileSyncPreservesScopeAndSupplementalLayouts(t *testing.T) {
 	town := t.TempDir()
 	rig := "scope-test"
