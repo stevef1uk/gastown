@@ -76,7 +76,12 @@ func (m *Manager) ResumeWorkflow(workflowID string) error {
 		return fmt.Errorf("%w (status=%q)", ErrWorkflowNotPaused, inst.Status)
 	}
 	rig := rigFromInst(inst)
-	if rig != "" {
+	// Do not auto-advance the active phase out from under an in-progress
+	// verification/review state (qa_review, test_review): all files for the
+	// active phase are already on disk awaiting QA sign-off, so normalizing
+	// would skip QA for that phase and fail immediately on the next unbuilt phase.
+	inVerificationReview := inst.CurrentState == "qa_review" || inst.CurrentState == "test_review"
+	if rig != "" && !inVerificationReview {
 		profile, found, err := LoadRawRigWorkflowProfile(m.townRoot, rig)
 		if err != nil {
 			return fmt.Errorf("load rig workflow profile before resume: %w", err)
@@ -106,6 +111,9 @@ func (m *Manager) ResumeWorkflow(workflowID string) error {
 	}
 	inst.Status = "running"
 	inst.PauseReason = ""
+	// Reset wall-clock timeout window on explicit resume so time spent paused
+	// never triggers an immediate state timeout on the first FetchTask.
+	inst.touchStateEnteredAt()
 	if inst.ReviewProgress != nil {
 		delete(inst.ReviewProgress, inst.CurrentState)
 	}

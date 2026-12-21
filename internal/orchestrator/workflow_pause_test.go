@@ -261,3 +261,47 @@ func TestPollingAgentPauseReasonMatchesRig(t *testing.T) {
 		t.Fatalf("fallback: %s", got)
 	}
 }
+
+func TestResumeWorkflow_ResetsStateEnteredAtAndKeepsQAReviewPhase(t *testing.T) {
+	m, id := loadTestManager(t, designFlowTemplate())
+	inst := m.instances[id]
+	inst.CurrentState = "qa_review"
+	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	inst.StateEnteredAt = staleTime
+
+	rigDir := filepath.Join(m.townRoot, "mockrig", "mayor", "rig")
+	if err := os.MkdirAll(filepath.Join(rigDir, "app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rigDir, "app", "p1.py"), []byte("def ok():\n    return True\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	profile := WorkflowValidation{
+		LayoutRoot:         "app",
+		ActivePhaseIDField: "phase-1",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "phase-1", Title: "Phase 1", RequiredFiles: []string{"app/p1.py"}, QAVerifyCommand: "test -f app/p1.py"},
+			{ID: "phase-2", Title: "Phase 2", RequiredFiles: []string{"app/p2.py"}, QAVerifyCommand: "test -f app/p2.py"},
+		},
+	}
+	if err := WriteRigWorkflowProfile(m.townRoot, "mockrig", profile, "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.PauseWorkflow(id, "QA paused"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ResumeWorkflow(id); err != nil {
+		t.Fatal(err)
+	}
+	if inst.StateEnteredAt == staleTime {
+		t.Fatalf("expected StateEnteredAt to be refreshed on resume, still %s", inst.StateEnteredAt)
+	}
+	got, found, err := LoadRawRigWorkflowProfile(m.townRoot, "mockrig")
+	if err != nil || !found {
+		t.Fatalf("load profile: found=%v err=%v", found, err)
+	}
+	if got.ActivePhaseID() != "phase-1" {
+		t.Fatalf("ResumeWorkflow in qa_review prematurely advanced active_phase_id to %q, want phase-1", got.ActivePhaseID())
+	}
+}
