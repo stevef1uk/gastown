@@ -8,9 +8,9 @@ import (
 )
 
 func TestDeclaredSpecPhaseHeadings(t *testing.T) {
-	spec := "# Product\n# Phase 1 — Foundation\n## Phase 2: Live UI\n### Phase 3 - Polish\n```markdown\n# Phase 4 — Example only\n```\n# Phase 3 - Polish\n"
+	spec := "# Product\n# Phase 1 — Foundation (`foundation-1`, `foundation-2`)\n## Phase 2: Live UI (`live-ui`)\n### Phase 3 - Polish\n```markdown\n# Phase 4 — Example only\n```\n# Phase 3 - Polish\n"
 	phases := DeclaredSpecPhaseHeadings(spec)
-	if len(phases) != 3 || phases[1].ID != "live-ui" || phases[2].ID != "polish" {
+	if len(phases) != 3 || phases[0].ID != "foundation" || phases[0].Title != "Foundation" || phases[1].ID != "live-ui" || phases[1].Title != "Live UI" || phases[2].ID != "polish" {
 		t.Fatalf("unexpected declared phases: %+v", phases)
 	}
 }

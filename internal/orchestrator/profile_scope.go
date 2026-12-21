@@ -9,6 +9,7 @@ import (
 )
 
 var declaredPhaseHeadingRE = regexp.MustCompile(`(?i)^#{1,6}\s+Phase\s+[0-9]+\s*[:.\-—–]+\s*(.+?)\s*#*\s*$`)
+var trailingParenAnnotationRE = regexp.MustCompile(`\s*\([^)]*\)\s*$`)
 var phaseSlugRE = regexp.MustCompile(`[^a-z0-9]+`)
 var verifyCommandSeparatorRE = regexp.MustCompile(`&&|;|\n`)
 var nodeProductionBuildRE = regexp.MustCompile(`^(npm\s+run|pnpm(?:\s+run)?|yarn(?:\s+run)?)\s+build\b|^(next|vite|webpack|ng)\s+build\b`)
@@ -43,10 +44,14 @@ func DeclaredSpecPhaseHeadings(spec string) []DeliveryPhase {
 		if m == nil {
 			continue
 		}
-		id := phaseScopeKey(m[1])
+		title := strings.TrimSpace(trailingParenAnnotationRE.ReplaceAllString(m[1], ""))
+		if title == "" {
+			title = strings.TrimSpace(m[1])
+		}
+		id := phaseScopeKey(title)
 		if id != "" && !seen[id] {
 			seen[id] = true
-			phases = append(phases, DeliveryPhase{ID: id, Title: m[1], SpecFocus: m[1]})
+			phases = append(phases, DeliveryPhase{ID: id, Title: title, SpecFocus: title})
 		}
 	}
 	return phases

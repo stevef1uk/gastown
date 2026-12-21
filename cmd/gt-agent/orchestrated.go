@@ -2028,12 +2028,12 @@ func validateDesignShellSideEffects(lower string) error {
 		cond bool
 		msg  string
 	}{
-		{gitCmd, "must not run git add/commit/push in design step"},
+		{!execEdit && gitCmd, "must not run git add/commit/push in design step"},
 		{!execEdit && designExecRE.MatchString(lower), "must not run code, servers, builds, or tests in design step — write architecture.md only"},
-		{strings.Contains(lower, "pip install"), "must not install packages in design step"},
-		{strings.Contains(lower, "gt bd"), "must not create beads in design step (planner)"},
-		{strings.Contains(lower, "bd add"), "must not create beads in design step (planner)"},
-		{strings.Contains(lower, "mkdir"), "must not mkdir in design step"},
+		{!execEdit && strings.Contains(lower, "pip install"), "must not install packages in design step"},
+		{!execEdit && strings.Contains(lower, "gt bd"), "must not create beads in design step (planner)"},
+		{!execEdit && strings.Contains(lower, "bd add"), "must not create beads in design step (planner)"},
+		{!execEdit && strings.Contains(lower, "mkdir"), "must not mkdir in design step"},
 	}
 	for _, f := range forbidden {
 		if f.cond {
