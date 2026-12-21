@@ -246,3 +246,31 @@ func TestTruncateCodeindexText(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestCodeindexEnabled_ProbesRunnableBinary(t *testing.T) {
+	t.Run("broken shim returns false", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "codeindex"), []byte("#!/bin/sh\nexit 127\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		t.Setenv("GT_CODEINDEX", "")
+		t.Setenv("CODEINDEX", "")
+		if CodeindexEnabled() {
+			t.Fatal("expected CodeindexEnabled() == false for non-runnable shim")
+		}
+	})
+
+	t.Run("working binary returns true", func(t *testing.T) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "codeindex"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin)
+		t.Setenv("GT_CODEINDEX", "")
+		t.Setenv("CODEINDEX", "")
+		if !CodeindexEnabled() {
+			t.Fatal("expected CodeindexEnabled() == true for runnable binary")
+		}
+	})
+}

@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,13 +24,35 @@ const (
 	codeindexIndexName       = "codeindex.json"
 )
 
-// CodeindexEnabled reports whether optional codeindex integration is on (binary in PATH, not disabled).
+var (
+	codeindexProbeMu    sync.Mutex
+	codeindexProbeCache = map[string]bool{}
+)
+
+// CodeindexEnabled reports whether optional codeindex integration is on (runnable binary in PATH, not disabled).
 func CodeindexEnabled() bool {
 	if strings.TrimSpace(os.Getenv("GT_CODEINDEX")) == "0" || strings.TrimSpace(os.Getenv("CODEINDEX")) == "0" {
 		return false
 	}
-	_, err := exec.LookPath("codeindex")
-	return err == nil
+	path, err := exec.LookPath("codeindex")
+	if err != nil {
+		return false
+	}
+	codeindexProbeMu.Lock()
+	if ok, cached := codeindexProbeCache[path]; cached {
+		codeindexProbeMu.Unlock()
+		return ok
+	}
+	codeindexProbeMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ok := exec.CommandContext(ctx, path, "--help").Run() == nil
+
+	codeindexProbeMu.Lock()
+	codeindexProbeCache[path] = ok
+	codeindexProbeMu.Unlock()
+	return ok
 }
 
 // CodeindexIndexPath is where gastown stores the dependency index for a rig worktree.

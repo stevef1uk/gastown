@@ -161,6 +161,10 @@ func TestImplementationRecovery_CanonicalOwnershipAcrossStatuses(t *testing.T) {
 }
 
 func TestDockerVerification_RigRelativePathsRunFromRigRoot(t *testing.T) {
+	prev := dockerComposeCLIOverride
+	dockerComposeCLIOverride = "docker compose"
+	t.Cleanup(func() { dockerComposeCLIOverride = prev })
+
 	root := t.TempDir()
 	recoveryFile(t, root, "product/docker-compose.yml", "services: {}\n")
 	bin := t.TempDir()
