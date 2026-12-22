@@ -1908,6 +1908,9 @@ func (v WorkflowValidation) PhaseScopeNote() string {
 	line += "`plan.md` only needs to cover this phase (" + v.PlanMinSizeHint() + "). "
 	line += "Read architecture for context; do **not** `bd create` for backend/frontend/test paths until their phase is active. "
 	line += "When QA reports `all_passed` for this phase, the orchestrator **automatically** advances to the next phase and restarts at planning."
+	if rewoundFrom := strings.TrimSpace(v.RewoundFromPhaseIDField); rewoundFrom != "" && rewoundFrom != activeID {
+		line += " **Rewind repair mode (rewound from `" + rewoundFrom + "`):** later-phase wiring, imports, and non-test source modules already delivered up through `" + rewoundFrom + "` are intentionally preserved on disk — do **NOT** treat them as premature/out-of-scope or strip them during repair/review; doing so regresses completed later phases."
+	}
 	return line
 }
 

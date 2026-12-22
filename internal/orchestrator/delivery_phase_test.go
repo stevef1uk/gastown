@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -245,5 +246,23 @@ Delivers **linkshelf/web/index.html**, **linkshelf/web/app.js**, **linkshelf/web
 		if len(p.RequiredFiles) == 0 {
 			t.Errorf("phase %q has 0 required_files", p.ID)
 		}
+	}
+}
+
+func TestPhaseScopeNote_RewindPreservationGuidance(t *testing.T) {
+	v := WorkflowValidation{
+		ActivePhaseIDField: "project-foundation",
+		DeliveryPhases: []DeliveryPhase{
+			{ID: "project-foundation", Title: "Project Foundation", RequiredFiles: []string{"app/main.py"}},
+			{ID: "database-portfolio-engine", Title: "Database", RequiredFiles: []string{"app/db.py"}},
+		},
+	}
+	if note := v.PhaseScopeNote(); strings.Contains(note, "Rewind repair mode") {
+		t.Fatalf("unexpected rewind guidance when not rewound: %s", note)
+	}
+	v.RewoundFromPhaseIDField = "database-portfolio-engine"
+	note := v.PhaseScopeNote()
+	if !strings.Contains(note, "Rewind repair mode (rewound from `database-portfolio-engine`)") || !strings.Contains(note, "NOT** treat them as premature") {
+		t.Fatalf("missing rewind preservation guidance in PhaseScopeNote: %s", note)
 	}
 }
