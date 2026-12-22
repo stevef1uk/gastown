@@ -21,16 +21,17 @@ func rewindBoundaryIndex(v WorkflowValidation, activeIdx int) int {
 	return -1
 }
 
-// isRewindPreservedStaticAsset reports whether norm is a non-test, non-Go/non-Python
-// static/frontend asset (e.g. web/static/*.js, *.css, templates) that must stay on disk
-// during an earlier-phase rewind so directives like //go:embed templates/* static/* can
-// compile against already-delivered assets without being broken by phase-boundary stashing.
+// isRewindPreservedStaticAsset reports whether norm is a non-test deliverable
+// (static/frontend asset or already-delivered source module) that must stay on
+// disk during an earlier-phase rewind (activeIdx < i <= rewoundIdx). Keeping
+// non-test source modules on disk prevents dangling imports (e.g. an earlier
+// phase's app/api/__init__.py importing a later phase's routes_stream.py or
+// //go:embed static/*) while future-phase test files remain stashed.
 func isRewindPreservedStaticAsset(norm string) bool {
 	if IsTestImplementPath(norm) || IsE2ETestPath(norm) {
 		return false
 	}
-	lower := strings.ToLower(norm)
-	return !strings.HasSuffix(lower, ".go") && !strings.HasSuffix(lower, ".py")
+	return true
 }
 
 // EnsurePhaseBoundaryIsolation ensures that files belonging exclusively to future delivery

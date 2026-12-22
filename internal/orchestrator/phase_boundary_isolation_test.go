@@ -184,7 +184,7 @@ func TestEnsurePhaseBoundaryIsolation_preservesStaticAssetsDuringRewind(t *testi
 		LayoutRoot: "taskboard",
 		DeliveryPhases: []DeliveryPhase{
 			{ID: "phase-1-app", RequiredFiles: []string{"taskboard/web/assets.go"}},
-			{ID: "phase-2-kanban", RequiredFiles: []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css", "taskboard/internal/web/app_test.go"}},
+			{ID: "phase-2-kanban", RequiredFiles: []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css", "taskboard/internal/web/routes_stream.py", "taskboard/internal/web/app_test.go"}},
 			{ID: "phase-3-browser", RequiredFiles: []string{"taskboard/playwright/taskboard.spec.ts"}},
 			{ID: "phase-4-deploy", RequiredFiles: []string{"taskboard/Dockerfile"}},
 		},
@@ -195,6 +195,7 @@ func TestEnsurePhaseBoundaryIsolation_preservesStaticAssetsDuringRewind(t *testi
 	for _, f := range []string{
 		"taskboard/web/assets.go",
 		"taskboard/web/static/app.js",
+		"taskboard/internal/web/routes_stream.py",
 		"taskboard/internal/web/app_test.go",
 		"taskboard/playwright/taskboard.spec.ts",
 		"taskboard/Dockerfile",
@@ -220,10 +221,11 @@ func TestEnsurePhaseBoundaryIsolation_preservesStaticAssetsDuringRewind(t *testi
 	if err != nil {
 		t.Fatalf("EnsurePhaseBoundaryIsolation: %v", err)
 	}
-	// Static assets from phase-2-kanban (<= rewound_from_phase_id) must stay/be restored on disk.
-	for _, keep := range []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css"} {
+	// Non-test deliverables from phase-2-kanban (<= rewound_from_phase_id) — both static
+	// assets and imported source modules — must stay/be restored on disk.
+	for _, keep := range []string{"taskboard/web/static/app.js", "taskboard/web/static/style.css", "taskboard/internal/web/routes_stream.py"} {
 		if _, err := os.Stat(filepath.Join(rigDir, filepath.FromSlash(keep))); err != nil {
-			t.Fatalf("expected static asset %s preserved during rewind: %v (isolated=%v restored=%v)", keep, err, isolated, restored)
+			t.Fatalf("expected non-test deliverable %s preserved during rewind: %v (isolated=%v restored=%v)", keep, err, isolated, restored)
 		}
 	}
 	// Future Go tests, E2E specs, and phases beyond rewound_from_phase_id must still be stashed.
