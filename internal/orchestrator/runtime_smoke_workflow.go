@@ -355,16 +355,18 @@ func PythonVerifyNoTestsOK(text string) bool {
 	return true
 }
 
+var pytestSummaryPassedRE = regexp.MustCompile(`\b[1-9][0-9]*\s+passed\b`)
+
 // PythonTestsAllPassed reports whether a failed pytest run is a false positive:
 // all collected tests PASSED but the exit code is non-zero (e.g. due to
-// DeprecationWarning from a dependency). Only true when every collected
-// test passed and none failed.
+// DeprecationWarning from a dependency). Requires pytest's final summary count
+// (e.g. "5 passed") so a partial -v run killed mid-hang is never treated as green.
 func PythonTestsAllPassed(text string) bool {
 	lower := strings.ToLower(text)
 	if strings.Contains(lower, "failed") {
 		return false
 	}
-	if !strings.Contains(lower, "passed") {
+	if !pytestSummaryPassedRE.MatchString(lower) {
 		return false
 	}
 	if strings.Contains(lower, "collected 0 items") || strings.Contains(lower, "no tests ran") {

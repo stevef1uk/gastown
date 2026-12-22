@@ -690,15 +690,42 @@ func (r *stateRunner) workDir() string {
 	return orchestratedCommandWorkDir(r.townRoot, r.rig, "")
 }
 
+// isFastUnitTestCommand reports whether cmd is a pure unit-test/compile command
+// (not Docker, Playwright, or npm build/install) that should fail fast on hangs
+// instead of blocking for a 15-minute Docker/E2E cmd_timeout_seconds.
+func isFastUnitTestCommand(cmd string) bool {
+	lower := strings.ToLower(cmd)
+	if strings.Contains(lower, "docker") || strings.Contains(lower, "playwright") ||
+		strings.Contains(lower, "npm install") || strings.Contains(lower, "npm run build") ||
+		strings.Contains(lower, "uv sync") {
+		return false
+	}
+	return strings.Contains(lower, "pytest") || strings.Contains(lower, "unittest") ||
+		strings.Contains(lower, "compileall") || strings.Contains(lower, "go test")
+}
+
+// isSignaledOrTimedOut reports whether a shell command failed because it was
+// killed by a signal or exceeded its deadline — never a false-positive pass.
+func isSignaledOrTimedOut(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "signal:") || strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "killed")
+}
+
 // effectiveCommandTimeoutSec returns per-CMD wall clock: yaml cmd_timeout_seconds, else track defaults.
 func (r *stateRunner) effectiveCommandTimeoutSec(cmd string) int {
-	if sec := r.hooks.EffectiveCmdTimeoutSeconds(); sec > 0 {
-		return sec
+	sec := 0
+	if s := r.hooks.EffectiveCmdTimeoutSeconds(); s > 0 {
+		sec = s
+	} else if d := orchestratedCommandTimeoutForTrack(r.hooks.Track, cmd); d > 0 {
+		sec = int(d / time.Second)
 	}
-	if d := orchestratedCommandTimeoutForTrack(r.hooks.Track, cmd); d > 0 {
-		return int(d / time.Second)
+	if sec > 120 && isFastUnitTestCommand(cmd) {
+		return 120
 	}
-	return 0
+	return sec
 }
 
 func (r *stateRunner) runShellCommand(cmd, workDir, sessionName string, env []string) ([]byte, error) {
@@ -1017,18 +1044,18 @@ func (r *stateRunner) runAutoVerify(cmd, workDir, sessionName string, cmdEnv []s
 		if verifyErr != nil {
 			// Python pytest "no tests ran" (exit 4/5) is not a code failure —
 			// the test file simply doesn't exist yet (test bead not implemented).
-			if orchestrator.WorkflowUsesPython(r.v) && orchestrator.PythonVerifyNoTestsOK(string(verifyOut)) {
+			if orchestrator.WorkflowUsesPython(r.v) && !isSignaledOrTimedOut(verifyErr) && orchestrator.PythonVerifyNoTestsOK(string(verifyOut)) {
 				r.recordAutoVerifySuccess(verifyCmd, string(verifyOut), false)
-			} else if orchestrator.WorkflowUsesPython(r.v) && orchestrator.PythonTestsAllPassed(string(verifyOut)) {
+			} else if orchestrator.WorkflowUsesPython(r.v) && !isSignaledOrTimedOut(verifyErr) && orchestrator.PythonTestsAllPassed(string(verifyOut)) {
 				r.recordAutoVerifySuccess(verifyCmd, string(verifyOut), r.hooks.AutoVerifyOKClearsCmdFailure)
 				orchestratedPrintf("[gt-agent] auto-verify ok (all tests passed despite exit code): %s\n", verifyCmd)
-			} else if orchestrator.WorkflowUsesPython(r.v) && pythonVerifyOutputSuggestsMissingDeps(string(verifyOut)) {
+			} else if orchestrator.WorkflowUsesPython(r.v) && !isSignaledOrTimedOut(verifyErr) && pythonVerifyOutputSuggestsMissingDeps(string(verifyOut)) {
 				// Auto-install from requirements.txt and retry once.
 				verifyOut, verifyErr = r.autoInstallDepsAndRetry(verifyCmd, workDir, sessionName, cmdEnv, combined)
 				if verifyErr == nil {
 					r.recordAutoVerifySuccess(verifyCmd, string(verifyOut), r.hooks.AutoVerifyOKClearsCmdFailure)
 					orchestratedPrintf("[gt-agent] auto-verify ok (after pip install): %s\n", verifyCmd)
-				} else if orchestrator.PythonTestsAllPassed(string(verifyOut)) {
+				} else if !isSignaledOrTimedOut(verifyErr) && orchestrator.PythonTestsAllPassed(string(verifyOut)) {
 					r.recordAutoVerifySuccess(verifyCmd, string(verifyOut), r.hooks.AutoVerifyOKClearsCmdFailure)
 					orchestratedPrintf("[gt-agent] auto-verify ok (after pip install, all tests passed): %s\n", verifyCmd)
 				} else {

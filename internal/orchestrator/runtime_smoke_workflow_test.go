@@ -159,6 +159,7 @@ func TestPythonTestsAllPassed(t *testing.T) {
 		{"collected 3 items\ntest_main.py ...\n3 passed", true},
 		{"collected 1 item\ntest_main.py F\n1 failed", false},
 		{"collected 0 items", false},
+		{"tests/test_market.py::test_a PASSED\ntests/test_market.py::test_hang ", false},
 		{"ModuleNotFoundError: No module named 'fastapi'", false},
 		{"ERROR collecting test_main.py\nimport error", false},
 	}
