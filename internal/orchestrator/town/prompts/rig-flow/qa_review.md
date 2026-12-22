@@ -22,8 +22,8 @@ For each closed bead in this phase's `required_files`:
 ### Stage 2 — Code quality (is it well done?)
 
 For each closed bead's source files:
-- **YAGNI**: is the code minimal? Reject files with unused features, defensive code SPEC never asks for, dead branches, or "just in case" infrastructure. Correct-but-overbuilt is still a `failure`.
-- No orphaned helpers, unused imports, or dead code (the verify command catches issues; read for the rest).
+- **YAGNI**: is the code reasonably focused on the spec without unrequested subsystems or dead branches? Do **NOT** fail Stage 2 for small convenience helper methods or locators on shared libraries, UI components, or Playwright Page Objects (e.g. `*.page.ts`, `helpers.ts`) that later phases or specs may call — treat those as non-blocking notes when Stage 1 and `qa_verify_command` pass.
+- No unused imports, unreachable dead code blocks, or broken helpers (the verify command catches issues; read for the rest).
 - Error handling is consistent with the project's patterns (no swallowed errors, no hardcoded values where SPEC/config should be used).
 - No `TODO`/`FIXME`/`HACK` markers, debug prints, or commented-out code.
 - No placeholder/stub bodies (≥{{min_implementation_file_bytes}} bytes unless exempt).
