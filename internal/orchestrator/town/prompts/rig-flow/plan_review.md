@@ -43,6 +43,7 @@ $GT_ROOT/{{rig}}/mayor/rig/{{layout_root}}/  ← layout root (ALL files go here)
 | Read `SPEC.md`, `architecture.md`, `plan.md` (`cat`, `head`, `grep`, `wc`) | Writing any file (`plan.md`, `architecture.md`, code) |
 | `bd list` / `bd show` with rig `BEADS_DIR` | `bd create`, `bd delete`, `bd close` |
 | Compare titles/paths to profile | Running test suites — SPEC “definition of done” is for the **polecat**, not you |
+| *(only design docs + `bd list`)* | Inspecting pre-existing or scaffolded active-phase files on disk (e.g., `docker-compose.test.yml`, config templates) to critique `plan.md` — Polecat has not implemented or overwritten them yet |
 
 ## Alignment checklist (required — do not pass on drift)
 
@@ -85,6 +86,7 @@ Planner. Do not send plan-only defects to the Architect.
     - Acceptance should summarize the active phase's concrete behavior rather than consisting solely of "file exists" or "per architecture" stubs. **Do NOT reject `plan.md` for omitting individual test sub-scenarios or detailed assertions** when the phase already has real behavioral acceptance bullets — detailed scenario-by-scenario test coverage is owned by `TEST_PLAN.md` in the next step (`test_plan` / `test_plan_review`).
     - Reject acceptance criteria that require later-phase behavior now, including when a later phase extends a file already owned by the active phase.
     - **Authoritative active-phase file list:** The active workflow profile (`required_files`) was already approved in `design_review`. Never fail `plan_review` by asking the Planner to edit `SPEC.md` (Planner cannot modify `SPEC.md`), and do not reject helper modules that are present in both `architecture.md` and the active workflow profile.
+    - **Never compare bead acceptance against pre-existing/scaffolded files on disk:** Active-phase files currently on disk (such as scaffolded test harnesses like `docker-compose.test.yml` or placeholder configs) have **not** been implemented by Polecat yet. Evaluate each bead's acceptance strictly against `SPEC.md` (including linked docs) and `architecture.md` — never reject `plan.md` or ask Planner to weaken acceptance criteria to match a pre-existing scaffold on disk.
 
 6. **Integration contract (active phase only)**
    - Follow **Integration contract (this phase)** above — not `all_required_files` or later delivery phases.
