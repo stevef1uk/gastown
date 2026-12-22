@@ -3920,7 +3920,7 @@ func validateTestPlanBeadIDs(townRoot, rig string, v orchestrator.WorkflowValida
 		}
 	}
 	if len(invalid) > 0 {
-		return fmt.Errorf("TEST_PLAN.md has invalid bead IDs: %s — run `bd list --status=open,in_progress` and copy bead IDs exactly", strings.Join(invalid, ", "))
+		return fmt.Errorf("TEST_PLAN.md has invalid bead IDs: %s — run `bd list --status=open,in_progress,closed --limit=0` and copy bead IDs exactly", strings.Join(invalid, ", "))
 	}
 	mismatches, mErr := orchestrator.TestPlanBeadMappingMismatches(townRoot, rig, v, blocks)
 	if mErr == nil && len(mismatches) > 0 {

@@ -116,7 +116,7 @@ Ground every scenario and assertion in SPEC.md and the corresponding architectur
 
 2. Read the sources before writing anything:
    ```
-   CMD: cd {{rig}}/mayor/rig && bd list --status=open,in_progress
+   CMD: cd {{rig}}/mayor/rig && bd list --status=open,in_progress,closed --limit=0
    CMD: cd {{rig}}/mayor/rig && head -n 80 REQUIREMENTS.md
    CMD: cd {{rig}}/mayor/rig && cat SPEC.md
    CMD: cd {{rig}}/mayor/rig && cat architecture.md
@@ -134,7 +134,7 @@ Ground every scenario and assertion in SPEC.md and the corresponding architectur
 
 6. **CRITICAL:** Do not emit JSON in the same message as `CMD:` lines. Wait for command output on the next turn before choosing outcome.
 
-7. **Bead IDs:** Use actual bead IDs from `bd list` output, NOT placeholder IDs like `bead-001` or `plan_gap`. For completed phases (`{{completed_phase_ids}}`), preserve existing closed bead IDs or 'closed'/'completed'/'n/a' — do NOT change them to pending! For the active phase (`{{active_phase_id}}`), use the actual bead ID or source-owning bead ID for companion tests. Only future-phase beads may be pending; active-phase missing ownership must be reported precisely.
+7. **Bead IDs:** Use actual bead IDs from `bd list --status=open,in_progress,closed --limit=0` output, NOT placeholder IDs like `bead-001` or `plan_gap`. For completed phases (`{{completed_phase_ids}}`), preserve existing closed bead IDs or 'closed'/'completed'/'n/a' — do NOT change them to pending! For the active phase (`{{active_phase_id}}`), use the actual canonical bead ID (open, in_progress, or closed if the bead is already green on disk during a phase rewind) or source-owning bead ID for companion tests. Do NOT fail `test_plan` back to `planning` merely because an active-phase test bead is already `closed`. Only future-phase beads may be pending; active-phase missing ownership must be reported precisely.
 
 Example success:
 `{"outcome":"success","summary":"TEST_PLAN.md maps 6/6 active-phase requirements: 4 unit (store/domain), 1 integration (API wiring), 1 ui (DOM checkout)"}`
