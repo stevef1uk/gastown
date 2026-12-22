@@ -39,6 +39,15 @@ func TestPlanReviewSpuriousFailureReason_integrationContract(t *testing.T) {
 	if reason == "" {
 		t.Fatal("expected spurious integration contract reason in api-handlers phase")
 	}
+	for _, ack := range []string{
+		"Blocking fixes: replace playwright --list with full run. No Integration contract is required for this phase.",
+		"Blocking fixes: missing phase gate. No route alias or dependency cycle found; this phase does not require an Integration contract.",
+		"Blocking fixes: wrong verify command. Integration contract is not required here.",
+	} {
+		if got := PlanReviewSpuriousFailureReason("", "", ack, v); got != "" {
+			t.Fatalf("acknowledging non-requirement %q must not be rejected as spurious, got %q", ack, got)
+		}
+	}
 }
 
 func TestPlanReviewSpuriousFailureReason_missingBead(t *testing.T) {

@@ -72,7 +72,7 @@ func PlanReviewSpuriousFailureReason(townRoot, rig, summary string, v WorkflowVa
 	v = v.ForActivePhase()
 	lower := strings.ToLower(summary)
 	if !profileHasServerEntrypoint(v) &&
-		strings.Contains(lower, "integration contract") {
+		planReviewSummaryClaimsMissingIntegrationContract(lower) {
 		return "Integration contract is not required in the active phase (no cmd/.../main.go in required_files). Do not fail for a missing ## Integration contract."
 	}
 	if planReviewSummaryClaimsMissingImplementBead(lower) {
@@ -88,6 +88,32 @@ func PlanReviewSpuriousFailureReason(townRoot, rig, summary string, v WorkflowVa
 		}
 	}
 	return ""
+}
+
+func planReviewSummaryClaimsMissingIntegrationContract(lower string) bool {
+	if !strings.Contains(lower, "integration contract") {
+		return false
+	}
+	// Explicit acknowledgements that an integration contract is NOT required
+	// must not trigger the spurious-failure guard when QA is reporting other
+	// legitimate blocking defects.
+	negators := []string{
+		"no integration contract",
+		"does not require an integration contract",
+		"does not require integration contract",
+		"not require an integration contract",
+		"not require integration contract",
+		"integration contract is not required",
+		"integration contract not required",
+		"integration contract: not required",
+		"without needing an integration contract",
+	}
+	for _, n := range negators {
+		if strings.Contains(lower, n) {
+			return false
+		}
+	}
+	return true
 }
 
 func planReviewSummaryClaimsDuplicateImplementBead(lower string) bool {
