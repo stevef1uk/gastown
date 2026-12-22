@@ -551,6 +551,7 @@ states:
     hooks:
       review_failure_limit: 3
       review_recovery_state: review_recovery
+      cmd_timeout_seconds: 900
       max_cmd_turns: 20
       cmd_guard: test_review
       cmd_rewrites: [rig_placeholders, unwrap_bash_lc, test_plan_md_after_cd, bd_list_limit, bd_strip_beads_dir, unittest_workdir]

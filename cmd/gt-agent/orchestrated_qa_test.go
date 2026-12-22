@@ -21,6 +21,16 @@ func TestOrchestratedCommandTimeoutForTrack_qaSmokeShorterThanPolecat(t *testing
 	}
 }
 
+func TestOrchestratedCommandTimeoutForTrack_chainedPytestPlaywright(t *testing.T) {
+	cmd := "cd fin/mayor/rig && (cd finally/backend && LLM_MOCK=true uv run pytest -q) && (cd finally/test && npm install --ignore-scripts && npx playwright test --project=chromium)"
+	if got := orchestratedCommandTimeoutForTrack("test_review", cmd); got != 5*time.Minute {
+		t.Fatalf("test_review chained pytest+playwright timeout = %v, want 5m", got)
+	}
+	if got := orchestratedCommandTimeoutForTrack("test_review", "cd finally/backend && uv run pytest -q"); got != 2*time.Minute {
+		t.Fatalf("test_review bare pytest timeout = %v, want 2m", got)
+	}
+}
+
 func TestStateRunner_effectiveCommandTimeoutSec_qaUsesTrackDefault(t *testing.T) {
 	task := &orchestrator.Task{
 		State: "qa_review",

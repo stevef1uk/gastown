@@ -1772,6 +1772,14 @@ func smokeLocalhostPort(cmd string) int {
 // orchestratedCommandTimeout returns a max runtime for long polecat smoke tests.
 func orchestratedCommandTimeout(cmd string) time.Duration {
 	lower := strings.ToLower(cmd)
+	// Docker compose builds/runs and Playwright E2E suites need generous headroom even when
+	// chained with faster commands like pytest or npm install.
+	if strings.Contains(lower, "docker compose") || strings.Contains(lower, "docker-compose") {
+		return 5 * time.Minute
+	}
+	if strings.Contains(lower, "playwright") {
+		return 5 * time.Minute
+	}
 	if strings.Contains(lower, "go run") && strings.Contains(lower, "curl") {
 		return 3 * time.Minute
 	}
@@ -1783,9 +1791,9 @@ func orchestratedCommandTimeout(cmd string) time.Duration {
 		strings.Contains(lower, "curl") {
 		return 30 * time.Second
 	}
-	// Python test suite.
+	// Python test suite (bare pytest/unittest without Playwright/Docker).
 	if strings.Contains(lower, "pytest") || strings.Contains(lower, "python3 -m unittest") {
-		return 10 * time.Second
+		return 2 * time.Minute
 	}
 	// Bare server start (no curl) — safety cap, shouldn't happen after guards.
 	// Go compile can be slow; give it more time.
@@ -1805,10 +1813,6 @@ func orchestratedCommandTimeout(cmd string) time.Duration {
 	}
 	if strings.Contains(lower, "npm run") || strings.Contains(lower, "npx") {
 		return 30 * time.Second
-	}
-	// Docker compose builds and image pulls need generous timeout, especially first run.
-	if strings.Contains(lower, "docker compose") || strings.Contains(lower, "docker-compose") {
-		return 5 * time.Minute
 	}
 	// spec-index calls an LLM to generate the workflow profile — needs generous timeout.
 	if strings.Contains(lower, "gt rig spec-index") {
