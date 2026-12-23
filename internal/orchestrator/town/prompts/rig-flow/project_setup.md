@@ -171,6 +171,8 @@ Verify runs **inside** `{{layout_root}}/` (e.g. `cd finally && docker build -f D
 
 If the phase includes a `docker-compose.test.yml` (or any docker-compose file), run `docker-compose -f <file> config` as a pre-check before the full verify. A compose file that fails `config` will fail QA later — fix it now.
 
+For Playwright docker-compose test harnesses (`Dockerfile.playwright` / `docker-compose.test.yml`): keep a single Playwright version source of truth. The Playwright base image tag, `@playwright/test` in `package.json`, and the lockfile must agree (pin exact version, no `^` drift). The runner command must not let a source-tree manifest overlay diverge from the installed `node_modules` (restore the image's baked manifests or reinstall after overlay) and must fail fast with `PLAYWRIGHT_VERSION_MISMATCH` when CLI/package versions disagree.
+
 Success JSON: `{"outcome":"success","summary":"Docker phase scaffolded; beads OK; verify passed"}`
 
 ---

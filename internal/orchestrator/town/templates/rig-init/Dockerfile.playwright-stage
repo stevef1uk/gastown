@@ -15,4 +15,4 @@ WORKDIR /app
 # Copy package manifest and install dependencies (cached layer)
 # Source files will be mounted via docker-compose volumes at runtime.
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm install && mkdir -p /opt/pw-manifests && cp -f package.json /opt/pw-manifests/package.json && if [ -f package-lock.json ]; then cp -f package-lock.json /opt/pw-manifests/package-lock.json; fi

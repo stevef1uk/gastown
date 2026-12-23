@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,25 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+func commandString(v interface{}) string {
+	switch c := v.(type) {
+	case string:
+		return c
+	case []interface{}:
+		parts := make([]string, 0, len(c))
+		for _, p := range c {
+			if s, ok := p.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, " ")
+	case []string:
+		return strings.Join(c, " ")
+	default:
+		return fmt.Sprint(v)
+	}
+}
 
 func TestScaffoldNestedComposeBuildsFromLayoutRoot(t *testing.T) {
 	for _, layout := range []string{"workstation", "."} {
@@ -47,7 +67,7 @@ func TestScaffoldNestedComposeBuildsFromLayoutRoot(t *testing.T) {
 					Services map[string]struct {
 						Build                struct{ Context, Dockerfile, Target string }
 						Volumes, Environment []string
-						Command              string
+						Command              interface{} `yaml:"command"`
 						Healthcheck          struct{ Test []string }
 					}
 				}
@@ -82,8 +102,9 @@ func TestScaffoldNestedComposeBuildsFromLayoutRoot(t *testing.T) {
 				if filepath.Clean(filepath.Join(composeDir, mount)) != root {
 					t.Errorf("runner mount is not the layout root: %s", mount)
 				}
-				if !strings.Contains(runner.Command, "--config="+harness+"/playwright.config.ts") {
-					t.Errorf("runner does not use required config: %s", runner.Command)
+				cmd := commandString(runner.Command)
+				if !strings.Contains(cmd, "--config="+harness+"/playwright.config.ts") {
+					t.Errorf("runner does not use required config: %s", cmd)
 				}
 			})
 		}
